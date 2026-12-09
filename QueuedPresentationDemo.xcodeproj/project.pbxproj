@@ -1,0 +1,358 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 71;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		BA3DE2BE488B1ED5E900FE50 /* ComposableArchitecture in Frameworks */ = {isa = PBXBuildFile; productRef = 2251ACC262662C40F20C0C1F /* ComposableArchitecture */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		D9AB29253BAC66831EEE8AF1 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = AF26D95A52EB08B7FDE6DC77 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = CAC38E0CC78BCE80DAF979D0;
+			remoteInfo = QueuedPresentationDemo;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		F0892606B8158F7ED952AAFC /* QueuedPresentationDemo.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = QueuedPresentationDemo.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		FCD57EEF893D9CF941BC5A32 /* QueuedPresentationDemoTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = QueuedPresentationDemoTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		82AA25F9324872EB7EBB932B /* App */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = App; sourceTree = "<group>"; };
+		B6D627257FF91C48269603F4 /* Tests */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = Tests; sourceTree = "<group>"; };
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		2C49BC6744493A2BDD9BFA90 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BA3DE2BE488B1ED5E900FE50 /* ComposableArchitecture in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		CD9B9F8D3BE4786E353BCD2B /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		0A5CB32AC0272648EA0D6FB4 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				F0892606B8158F7ED952AAFC /* QueuedPresentationDemo.app */,
+				FCD57EEF893D9CF941BC5A32 /* QueuedPresentationDemoTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		D01E527B262B0C77FB79FC34 = {
+			isa = PBXGroup;
+			children = (
+				82AA25F9324872EB7EBB932B /* App */,
+				B6D627257FF91C48269603F4 /* Tests */,
+				0A5CB32AC0272648EA0D6FB4 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		279350B44A4587251FF7F9F0 /* QueuedPresentationDemoTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 47C990B4ACEE123A909ABA9B /* Build configuration list for PBXNativeTarget "QueuedPresentationDemoTests" */;
+			buildPhases = (
+				DFDB8001B99DA3C987CD921D /* Sources */,
+				CD9B9F8D3BE4786E353BCD2B /* Frameworks */,
+				9B2B25E43EACABDFBCF4558F /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				6FDC3742C68D018E7265D7D2 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				B6D627257FF91C48269603F4 /* Tests */,
+			);
+			name = QueuedPresentationDemoTests;
+			packageProductDependencies = (
+			);
+			productName = QueuedPresentationDemoTests;
+			productReference = FCD57EEF893D9CF941BC5A32 /* QueuedPresentationDemoTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		CAC38E0CC78BCE80DAF979D0 /* QueuedPresentationDemo */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 1C98533D0E9A97D3C28DA0F5 /* Build configuration list for PBXNativeTarget "QueuedPresentationDemo" */;
+			buildPhases = (
+				B2CEC18A5504B2C0F6017AAB /* Sources */,
+				2C49BC6744493A2BDD9BFA90 /* Frameworks */,
+				26CDCEB8DFC7A901BFEB39F7 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				82AA25F9324872EB7EBB932B /* App */,
+			);
+			name = QueuedPresentationDemo;
+			packageProductDependencies = (
+				2251ACC262662C40F20C0C1F /* ComposableArchitecture */,
+			);
+			productName = QueuedPresentationDemo;
+			productReference = F0892606B8158F7ED952AAFC /* QueuedPresentationDemo.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		AF26D95A52EB08B7FDE6DC77 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastSwiftUpdateCheck = 2720;
+				LastUpgradeCheck = 2720;
+			};
+			buildConfigurationList = 4A4AEC7904886A4091A7ADE5 /* Build configuration list for PBXProject "QueuedPresentationDemo" */;
+			compatibilityVersion = "Xcode 16.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = D01E527B262B0C77FB79FC34;
+			packageReferences = (
+				39BD21384F5D3912DAAE47F2 /* XCRemoteSwiftPackageReference "swift-composable-architecture" */,
+			);
+			productRefGroup = 0A5CB32AC0272648EA0D6FB4 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				CAC38E0CC78BCE80DAF979D0 /* QueuedPresentationDemo */,
+				279350B44A4587251FF7F9F0 /* QueuedPresentationDemoTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		26CDCEB8DFC7A901BFEB39F7 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		9B2B25E43EACABDFBCF4558F /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		B2CEC18A5504B2C0F6017AAB /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DFDB8001B99DA3C987CD921D /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		6FDC3742C68D018E7265D7D2 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = CAC38E0CC78BCE80DAF979D0 /* QueuedPresentationDemo */;
+			targetProxy = D9AB29253BAC66831EEE8AF1 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		1AAE6D8C2D259C66DCA14944 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_TESTABILITY = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				ONLY_ACTIVE_ARCH = NO;
+				SDKROOT = iphoneos;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		50904443D62916EF3DD66C08 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		C7C75C1A9DD9C70BE8AFE20B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.presentationdemo.streamroom.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/QueuedPresentationDemo.app/QueuedPresentationDemo";
+			};
+			name = Debug;
+		};
+		D1315B95588B6D9CCBE692A1 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.presentationdemo.streamroom.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/QueuedPresentationDemo.app/QueuedPresentationDemo";
+			};
+			name = Release;
+		};
+		D1EAE4EFA7F0F71BD02AEEE7 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Stream Room";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.presentationdemo.streamroom;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		FF5C114E20015E3F4CE9AD9F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Stream Room";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.presentationdemo.streamroom;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		1C98533D0E9A97D3C28DA0F5 /* Build configuration list for PBXNativeTarget "QueuedPresentationDemo" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D1EAE4EFA7F0F71BD02AEEE7 /* Debug */,
+				FF5C114E20015E3F4CE9AD9F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		47C990B4ACEE123A909ABA9B /* Build configuration list for PBXNativeTarget "QueuedPresentationDemoTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C7C75C1A9DD9C70BE8AFE20B /* Debug */,
+				D1315B95588B6D9CCBE692A1 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		4A4AEC7904886A4091A7ADE5 /* Build configuration list for PBXProject "QueuedPresentationDemo" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				50904443D62916EF3DD66C08 /* Debug */,
+				1AAE6D8C2D259C66DCA14944 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		39BD21384F5D3912DAAE47F2 /* XCRemoteSwiftPackageReference "swift-composable-architecture" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/pointfreeco/swift-composable-architecture";
+			requirement = {
+				kind = exactVersion;
+				version = 1.26.2;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		2251ACC262662C40F20C0C1F /* ComposableArchitecture */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 39BD21384F5D3912DAAE47F2 /* XCRemoteSwiftPackageReference "swift-composable-architecture" */;
+			productName = ComposableArchitecture;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = AF26D95A52EB08B7FDE6DC77 /* Project object */;
+}
