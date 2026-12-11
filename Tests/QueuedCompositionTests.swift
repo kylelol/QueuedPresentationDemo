@@ -1,0 +1,91 @@
+import ComposableArchitecture
+import Foundation
+import Testing
+@testable import QueuedPresentationDemo
+
+/// A second screen reuses Chat unchanged. Both rows can issue the same intent and response.
+@Reducer
+private struct ChatList {
+	@ObservableState
+	struct State: Equatable {
+		var chats = IdentifiedArray(uniqueElements: [ChatFeature.State(), ChatFeature.State()], id: \.sessionID)
+		var queue = StreamPresentationQueue.State()
+	}
+
+	enum Action {
+		case chats(IdentifiedAction<UUID, ChatFeature.Action>)
+		case queue(StreamPresentationQueue.Action)
+		case seedUnread(UUID)
+		case removeChat(UUID)
+	}
+
+	var body: some ReducerOf<Self> {
+		WithPresentationQueue(state: \State.queue, action: \Action.Cases.queue) {
+			StreamQueuedReducer<Self> { state, action in
+				switch action {
+				case let .seedUnread(id):
+					let prompt = ChatFeature.UnreadPrompt(id: UUID(), count: 7)
+					state.chats[id: id]?.unreadCount = prompt.count
+					state.chats[id: id]?.$unreadPrompt.request(id: prompt.id, prompt)
+				case let .removeChat(id):
+					state.chats.remove(id: id)
+				default: break
+				}
+				return .none
+			}
+			.forEachQueued(\.chats, action: \.chats) { ChatFeature() }
+		}
+	}
+}
+
+@MainActor
+struct QueuedCompositionTests {
+	@Test func identicalAlertResponsesGoBackToTheGrantingRow() throws {
+		var initial = ChatList.State()
+		let first = initial.chats.ids[0], second = initial.chats.ids[1]
+		// Both rows start with a copy of the same empty wrapper.
+		let shared = try #require(initial.chats[id: first]?.$unreadPrompt)
+		initial.chats[id: second]?.$unreadPrompt = shared
+		let store = Store(initialState: initial) { ChatList() } withDependencies: {
+			$0.uuid = .incrementing
+			$0.presentationClock = AnyClock(TestClock<Duration>())
+		}
+		store.send(.seedUnread(first))
+		store.send(.chats(.element(id: second, action: .messagesReceived(3))))
+		let firstRequest = try #require(store.chats[id: first]?.$unreadPrompt.entries.first?.id)
+		let secondRequest = try #require(store.chats[id: second]?.$unreadPrompt.entries.first?.id)
+		#expect(store.queue.pending.map(\.id) == [firstRequest, secondRequest])
+
+		// Only the second row mounts. The first stays queued with its original position.
+		store.send(.queue(.presentersChanged([secondRequest])))
+		#expect(store.queue.activeModal?.id == secondRequest)
+		store.send(.queue(.alertButtonTapped(secondRequest, .unreadPrompt(.markAllRead))))
+		#expect(store.chats[id: second]?.unreadCount == 0)
+		#expect(store.chats[id: first]?.unreadCount == 7)
+		store.send(.queue(.presentersChanged([firstRequest])))
+		#expect(store.chats[id: first]?.unreadPrompt?.id == firstRequest)
+		store.send(.queue(.alertButtonTapped(secondRequest, .unreadPrompt(.markAllRead))))
+		#expect(store.chats[id: first]?.unreadCount == 7)
+		store.send(.queue(.finished(firstRequest)))
+		#expect(store.queue.registrations.isEmpty)
+	}
+
+	@Test func discoversPreloadedRequestAndDropsReturnRouteWhenMountedOwnerIsRemoved() throws {
+		var initial = ChatList.State()
+		let row = initial.chats.ids[0], sibling = initial.chats.ids[1]
+		let alert = AlertState<ChatFeature.AlertAction> { TextState("Reconnect?") }
+		initial.chats[id: row]?.$alert.request(id: alert.id, alert)
+		let store = Store(initialState: initial) { ChatList() } withDependencies: {
+			$0.presentationClock = AnyClock(TestClock<Duration>())
+		}
+		store.send(.queue(.presentersChanged([alert.id])))
+		#expect(store.queue.activeModal?.id == alert.id && store.chats[id: row]?.alert?.id == alert.id)
+		store.send(.queue(.modalPresenterMounted(alert.id)))
+		store.send(.removeChat(row))
+		#expect(store.queue.dismissingModalID == alert.id)
+		store.send(.queue(.alertButtonTapped(alert.id, .chat(.retry))))
+		store.send(.queue(.finished(alert.id)))
+		#expect(store.queue.activeModal == nil && store.queue.registrations.isEmpty)
+		#expect(store.chats[id: sibling]?.retries == 0)
+	}
+}

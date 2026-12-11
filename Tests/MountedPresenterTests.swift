@@ -70,50 +70,64 @@ struct MountedPresenterTests {
 
 	@Test(arguments: [false, true])
 	func storeSheetUsesTheDraftIDAndDismissesOnlyTheGrantedDraft(replaceWhileClosing: Bool) async throws {
-		let owner = EditorOwner(id: UUID(), name: "Editor")
-		let editor = Store(initialState: EditorFeature.State(owner: owner)) { EditorFeature() } withDependencies: {
+		let stream = Store(initialState: StreamFeature.State()) { StreamFeature() } withDependencies: {
 			$0.uuid = .incrementing
+			$0.presentationClock = AnyClock(TestClock<Duration>())
 		}
+		let editor = try #require(stream.scope(state: \.editors, action: \.editors).first { _ in true })
+		let queue = stream.scope(state: \.queue, action: \.queue)
 		editor.send(.editTapped)
-		let firstID = try #require(editor.draft?.id)
-		let queue = makeQueue(uuid: .constant(firstID))
+		let firstID = try #require(editor.$draft.entries.first?.id)
+		#expect(editor.draft == nil && queue.pending.first?.id == firstID)
 		let state = MountState()
-		let row = ScopedEditorRow(editor: editor) { draft in
-			state.shown.insert(draft.state.id)
-			draft.send(.textChanged(draft.state.id, "Edited through the sheet"))
-		}
-		.queuedPresentationHost(queue)
+		let row = Text("Editor")
+			.queuedSheet(store: editor, state: \.$draft, action: \.draft) { draft in
+				Text(draft.text).onAppear {
+					state.shown.insert(draft.state.id)
+					draft.send(.textChanged("Edited through the sheet"))
+				}
+			}
+			.queuedPresentationHost(queue)
 
 		try await withWindow(row) { host in
-			try await eventually { queue.availablePresenterIDs == [firstID] }
-			#expect(state.shown.isEmpty && host.presentedViewController == nil)
-
-			queue.send(.command(.request(.edit(owner))))
 			try await eventually { state.shown == [firstID] && queue.mountedModalID == firstID }
 			#expect(editor.draft?.text == "Edited through the sheet")
 			queue.send(.dismissModal(firstID))
-			var expectedID: UUID?
 			if replaceWhileClosing {
-				editor.send(.draft(.dismiss))
+				editor.send(.cancelRequest(firstID))
 				editor.send(.editTapped)
-				expectedID = try #require(editor.draft?.id)
-				#expect(expectedID != firstID)
+				let replacement = try #require(editor.$draft.entries.first?.id)
+				#expect(replacement != firstID && editor.draft == nil)
+				try await eventually { state.shown.contains(replacement) && queue.mountedModalID == replacement }
+				#expect(editor.draft?.id == replacement)
+				queue.send(.dismissModal(replacement))
 			}
-			try await eventually { host.presentedViewController == nil && queue.activeModal == nil }
-			#expect(editor.draft?.id == expectedID)
+			try await eventually { host.presentedViewController == nil && queue.activeModal == nil && editor.draft == nil }
 			#expect(queue.events.filter { $0.request.id == firstID && $0.phase == .finished }.count == 1)
 		}
 	}
 
-	private struct ScopedEditorRow: View {
-		@Bindable var editor: StoreOf<EditorFeature>
-		let onAppear: (StoreOf<EditorDraftFeature>) -> Void
+	@Test func channelModifierObservesRequestsAndRendersSuccessiveGrantedDestinations() async throws {
+		let clock = TestClock()
+		let stream = Store(initialState: StreamFeature.State()) { StreamFeature() } withDependencies: {
+			$0.uuid = .incrementing
+			$0.continuousClock = clock
+			$0.presentationClock = AnyClock(clock)
+		}
+		let channel = stream.scope(state: \.room.conversation.channel, action: \.room.conversation.channel)
+		let view = StreamScreen.ChannelView(store: channel)
+			.queuedPresentationHost(stream.scope(state: \.queue, action: \.queue))
 
-		var body: some View {
-			Text("Editor")
-				.queuedSheet(item: $editor.scope(\.draft, action: \.draft)) { draft in
-					Text(draft.text).onAppear { onAppear(draft) }
-				}
+		try await withWindow(view) { _ in
+			channel.send(.queueThreeToasts)
+			let entries = channel.$activityToast.entries
+			#expect(entries.count == 3)
+			for entry in entries {
+				try await eventually { stream.queue.displayedToasts == [entry.id] }
+				#expect(channel.activityToast == entry.request)
+				stream.send(.queue(.finished(entry.id)))
+			}
+			#expect(channel.activityToast == nil && channel.$activityToast.entries.isEmpty)
 		}
 	}
 
@@ -228,7 +242,7 @@ struct MountedPresenterTests {
 		try await withWindow(room) { host in
 			try await eventually { state.rootAppeared }
 			queue.send(.command(.withdraw(.playerDetails)))
-			await clock.advance(by: PresentationQueueFeature.pendingLifetime)
+			await clock.advance(by: StreamPresentationQueue.pendingLifetime)
 			try await eventually { queue.pending.isEmpty }
 			#expect(queue.events.contains { $0.request.id == sheet.id && $0.phase == .withdrawn })
 			#expect(queue.events.contains { $0.request.id == overlay.id && $0.phase == .expired })
@@ -243,7 +257,7 @@ struct MountedPresenterTests {
 
 	@Test func unselectedChildHostKeepsItsDeclarationsOutOfBothHosts() async throws {
 		let outer = makeQueue()
-		var paused = PresentationQueueFeature.State()
+		var paused = StreamPresentationQueue.State()
 		paused.visibility = .awaitingDismissal
 		let inner = makeQueue(initialState: paused)
 		inner.send(.command(.request(.chatSynced)))
@@ -274,6 +288,43 @@ struct MountedPresenterTests {
 		}
 	}
 
+	private enum DownloadIntent: QueuedPresentationIntent {
+		case confirmRemoval, downloadComplete
+		enum Response: Equatable, Sendable { case confirm }
+
+		var title: String { self == .confirmRemoval ? "Remove download?" : "Download complete" }
+		var kind: QueuedPresentationKind { self == .confirmRemoval ? .overlayAlert : .toast(.bottom) }
+		func accepts(_ response: Response) -> Bool { self == .confirmRemoval }
+	}
+
+	@Test func aSecondDomainCanHostAnOverlayAndRouteItsOwnResponse() async throws {
+		typealias DownloadQueue = PresentationQueueFeature<DownloadIntent>
+		let queue = Store(initialState: DownloadQueue.State()) { DownloadQueue() } withDependencies: {
+			$0.uuid = .incrementing
+			$0.presentationClock = AnyClock(TestClock<Duration>())
+		}
+		queue.send(.command(.submit([.confirmRemoval, .downloadComplete])))
+		let overlay = try #require(queue.pending.first)
+		let toast = try #require(queue.pending.last)
+		let state = MountState()
+		var confirm: (() -> Void)?
+		let view = Text("Downloads")
+			.queuedOverlayAlert(item: overlay, response: { (action: DownloadIntent.Response) in action }) { _, respond, _ in
+				Button("Remove") { respond(.confirm) }.onAppear { confirm = { respond(.confirm) } }
+			}
+			.queuedToast(item: toast) { item, _ in Text(item.intent.title).onAppear { state.shown.insert(item.id) } }
+			.queuedPresentationHost(queue)
+		try await withWindow(view) { _ in
+			try await eventually { confirm != nil }
+			#expect(queue.activeModal?.id == overlay.id && queue.pending.map(\.id) == [toast.id])
+			confirm?()
+			confirm?()
+			try await eventually { state.shown.contains(toast.id) }
+			#expect(queue.events.compactMap(\.response) == [.confirm])
+			queue.send(.finished(toast.id))
+		}
+	}
+
 	private struct Item: Identifiable, Equatable {
 		let id: UUID
 		let label: String
@@ -299,11 +350,11 @@ struct MountedPresenterTests {
 	}
 
 	private func makeQueue(
-		initialState: PresentationQueueFeature.State = .init(),
+		initialState: StreamPresentationQueue.State = .init(),
 		clock: TestClock<Duration> = TestClock(),
 		uuid: UUIDGenerator = .incrementing
-	) -> StoreOf<PresentationQueueFeature> {
-		Store(initialState: initialState) { PresentationQueueFeature() } withDependencies: {
+	) -> StoreOf<StreamPresentationQueue> {
+		Store(initialState: initialState) { StreamPresentationQueue() } withDependencies: {
 			$0.uuid = uuid
 			$0.continuousClock = clock
 			$0.presentationClock = AnyClock(clock)

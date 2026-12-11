@@ -1,0 +1,89 @@
+import ComposableArchitecture
+import Foundation
+
+/// Give one screen's composed reducers a scheduler. Each action, including one from an
+/// effect, can change requests anywhere in the tree before a SwiftUI presenter exists.
+struct WithPresentationQueue<State, Action, Intent: QueuedPresentationIntent>: Reducer {
+	typealias Queue = PresentationQueueFeature<Intent>
+	private let queue: WritableKeyPath<State, Queue.State>
+	private let route: AnyCasePath<Action, Queue.Action>
+	private let features: QueuedReducer<State, Action, Intent>
+
+	init(state: WritableKeyPath<State, Queue.State>, action: CaseKeyPath<Action, Queue.Action>,
+		 @QueuedReducerBuilder<State, Action, Intent> _ features: () -> QueuedReducer<State, Action, Intent>) {
+		self.queue = state
+		self.route = AnyCasePath(action)
+		self.features = features()
+	}
+
+	var body: some Reducer<State, Action> {
+		Reduce { state, action in
+			// While hidden, discard only newly created entries on each action. This also
+			// lets sibling cleanup actions run without scheduling each other again.
+			let wasOffscreen = state[keyPath: queue].visibility == .offscreen
+			let hiddenIDs = wasOffscreen ? Set(features.owners(state).flatMap { $0.requests.map(\.id) }) : []
+			let eventCount = state[keyPath: queue].events.count
+			let closingID = state[keyPath: queue].dismissingModalID
+
+			let scheduler = Queue()
+			let queueEffect = route.extract(from: action).map {
+				scheduler._reduce(into: &state[keyPath: queue], action: $0).map(route.embed)
+			} ?? .none
+			let featureEffect = features.base._reduce(into: &state, action: action)
+			let owners = features.owners(state)
+			let changes = reconcile(owners, hiddenIDs: hiddenIDs,
+									eventCount: eventCount, closingID: closingID, queue: &state[keyPath: queue])
+			return .merge(changes, featureEffect, queueEffect)
+		}
+	}
+
+	private func reconcile(_ owners: [PresentationOwner<Action, Intent>], hiddenIDs: Set<UUID>,
+						   eventCount: Int, closingID: UUID?, queue: inout Queue.State) -> Effect<Action> {
+		if queue.visibility == .offscreen {
+			let cleanups = owners.flatMap { owner in
+				owner.requests.compactMap { request -> Effect<Action>? in
+					guard !hiddenIDs.contains(request.id) else { return nil }
+					return .send(owner.lifecycle(request.id, .ended(.offscreen)))
+				}
+			}
+			return .concatenate(cleanups)
+		}
+
+		let scheduler = Queue()
+		let currentIDs = Set(owners.flatMap { $0.requests.map(\.id) })
+		var effects: [Effect<Action>] = []
+		for id in queue.registrations.ids where !currentIDs.contains(id) && queue.dismissingModalID != id {
+			effects.append(scheduler.withdraw(id, in: &queue).map(route.embed))
+		}
+		for owner in owners {
+			for request in owner.requests {
+				let registration = Queue.Registration(id: request.id, ownerID: owner.id, intent: request.intent)
+				guard queue.registrations[id: request.id] != registration else { continue }
+				effects.append(scheduler.submit(request.intent, id: request.id, source: request.source, in: &queue).map(route.embed))
+				if queue.isGranted(request.id) || queue.pending.contains(where: { $0.id == request.id }) {
+					queue.registrations[id: request.id] = registration
+				}
+			}
+		}
+
+		let ownersByID = Dictionary(owners.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+		var notifications: [Effect<Action>] = []
+		for event in queue.events.dropFirst(eventCount) {
+			let id = event.request.id
+			guard let ownerID = queue.registrations[id: id]?.ownerID else { continue }
+			let owner = ownersByID[ownerID]
+			if let response = event.response, let action = owner?.respond(id, response) {
+				notifications.append(.send(action))
+			}
+			if let phase = event.phase.lifecycle {
+				if let owner { notifications.append(.send(owner.lifecycle(id, phase))) }
+				if case .ended = phase { queue.registrations.remove(id: id) }
+			}
+		}
+		if let id = queue.dismissingModalID, id != closingID,
+		   let ownerID = queue.registrations[id: id]?.ownerID, let owner = ownersByID[ownerID] {
+			notifications.append(.send(owner.lifecycle(id, .dismissing)))
+		}
+		return .merge(.concatenate(notifications), .merge(effects))
+	}
+}

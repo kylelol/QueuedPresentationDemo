@@ -28,7 +28,7 @@ struct StreamPagesFeature {
 		Reduce { state, action in
 			switch action {
 			case .appeared:
-				return .send(.pages(.element(id: state.selectedID, action: .firstVisit)))
+				return .send(.pages(.element(id: state.selectedID, action: .queue(.resumeAdmissions))))
 
 			case let .select(id):
 				guard state.pages[id: id] != nil else { return .none }
@@ -60,9 +60,6 @@ struct StreamPagesFeature {
 		state.selectionAfterDismissal = nil
 		state.selectedID = id
 		state.pages[id: id]?.queue.visibility = .selected
-		return .concatenate(
-			.send(.pages(.element(id: id, action: .queue(.resumeAdmissions)))),
-			.send(.pages(.element(id: id, action: .firstVisit)))
-		)
+		return .send(.pages(.element(id: id, action: .queue(.resumeAdmissions))))
 	}
 }

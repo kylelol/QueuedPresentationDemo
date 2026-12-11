@@ -21,7 +21,6 @@ struct StreamPagesTests {
 			$0.presentationClock = AnyClock(clock)
 			$0.chatSync = ChatSyncClient { throw CancellationError() }
 		}
-		// Assert the page-routed timer actions, allowing unrelated first-visit actions to run.
 		store.exhaustivity = .off
 		return store
 	}
@@ -35,12 +34,12 @@ struct StreamPagesTests {
 		await clock.advance()
 		pager.send(.select(b))
 		pager.send(.pages(.element(id: b, action: .chat(.disconnected))))
-		let alertID = try #require(pager.pages[id: b]?.room.conversation.channel.chat.alert?.id)
+		let alertID = try #require(pager.pages[id: b]?.room.conversation.channel.chat.$alert.entries.first?.id)
 		pager.send(.pages(.element(id: b, action: .queue(.presentersChanged([alertID])))))
 		let alert = try #require(pager.pages[id: b]?.queue.activeModal)
 		await clock.advance(by: .seconds(5))
 		#expect(pager.pages[id: a]?.queue.pending.isEmpty == true)
-		#expect(pager.pages[id: a]?.player.details == nil)
+		#expect(pager.pages[id: a]?.player.details == nil && pager.pages[id: a]?.player.$details.entries.isEmpty == true)
 		#expect(pager.pages[id: a]?.queue.activeModal == nil)
 		#expect(pager.pages[id: b]?.queue.activeModal == alert)
 		pager.send(.pages(.element(id: b, action: .queue(.modalPresenterMounted(alert.id)))))
@@ -59,7 +58,7 @@ struct StreamPagesTests {
 		let pager = timedStore(clock: clock)
 		let a = pager.state.pages[0].id, b = pager.state.pages[1].id
 		await pager.send(.pages(.element(id: a, action: .channel(.queueThreeToasts))))
-		let ids = try #require(pager.state.pages[id: a]?.room.conversation.channel.activities.ids)
+		let ids = try #require(pager.state.pages[id: a]?.room.conversation.channel.$activityToast.entries.map(\.id))
 		await pager.send(.pages(.element(id: a, action: .queue(.presentersChanged(Set(ids))))))
 		let first = try #require(pager.state.pages[id: a]?.queue.activeToasts[.bottom])
 		await pager.send(.pages(.element(id: a, action: .queue(.toastAppeared(first.id)))))
@@ -68,15 +67,15 @@ struct StreamPagesTests {
 		await pager.send(.select(b))
 		await pager.receive(\.pages[id: a].queue.endVisit)
 		let hidden = try #require(pager.state.pages[id: a])
-		#expect(hidden.queue == .init(streamID: a, visibility: .offscreen))
+		#expect(hidden.queue == .init(queueID: a, visibility: .offscreen))
 		await pager.send(.pages(.element(id: a, action: .queue(.finished(first.id)))))
 		await pager.send(.pages(.element(id: a, action: .queue(.presentersChanged(Set(ids))))))
 		await pager.send(.select(a))
 		await pager.receive(\.pages[id: a].queue.resumeAdmissions)
-		#expect(pager.state.pages[id: a]?.queue == .init(streamID: a))
-		#expect(pager.state.pages[id: a]?.room.conversation.channel.activities.isEmpty == true)
-		// Finish without advancing either timer. An uncancelled four- or sixty-second
-		// effect would still be in flight on the test clock.
+		#expect(pager.state.pages[id: a]?.queue == .init(queueID: a))
+		#expect(pager.state.pages[id: a]?.room.conversation.channel.$activityToast.entries.isEmpty == true)
+		await pager.skipReceivedActions(strict: false)
+		pager.exhaustivity = .on
 		await pager.finish()
 	}
 
@@ -99,16 +98,16 @@ struct StreamPagesTests {
 		#expect(pager.state.pages[id: a]?.queue.activeToasts.isEmpty == true)
 		#expect(pager.state.pages[id: b]?.queue.activeToasts[.bottom]?.id == sameID)
 		await clock.advance(by: .seconds(4))
-		await pager.receive(\.pages[id: b].queue.finished, sameID)
+		await pager.receive(\.pages[id: b].queue.toastTimedOut, sameID)
 		#expect(pager.state.pages[id: b]?.queue.activeToasts.isEmpty == true)
-		#expect(pager.state.pages[id: b]?.queue.events.filter { $0.phase == .finished }.count == 1)
+		#expect(pager.state.pages[id: b]?.queue.events.filter { $0.phase == .timedOut }.count == 1)
 	}
 
 	@Test func switchingDuringMountedSheetWaitsForNativeDismissalBeforeOpeningOtherHost() throws {
 		let pager = makeStore()
 		let a = pager.pages[0].id, b = pager.pages[1].id
 		pager.send(.pages(.element(id: a, action: .player(.openDetails))))
-		let sheetID = try #require(pager.pages[id: a]?.player.details?.id)
+		let sheetID = try #require(pager.pages[id: a]?.player.$details.entries.first?.id)
 		pager.send(.pages(.element(id: a, action: .queue(.presentersChanged([sheetID])))))
 		let sheet = try #require(pager.pages[id: a]?.queue.activeModal)
 		pager.send(.pages(.element(id: a, action: .queue(.modalPresenterMounted(sheet.id)))))
@@ -120,12 +119,12 @@ struct StreamPagesTests {
 		#expect(pager.selectedID == a)
 		pager.send(.pages(.element(id: a, action: .queue(.finished(sheet.id)))))
 		#expect(pager.selectedID == b && pager.selectionAfterDismissal == nil)
-		#expect(pager.pages[id: a]?.queue == .init(streamID: a, visibility: .offscreen))
-		#expect(pager.pages[id: a]?.room.conversation.channel.chat.alert == nil)
+		#expect(pager.pages[id: a]?.queue == .init(queueID: a, visibility: .offscreen))
+		#expect(pager.pages[id: a]?.room.conversation.channel.chat.$alert.entries.isEmpty == true)
 		#expect(pager.pages[id: a]?.room.conversation.channel.chat.connected == false)
 		#expect(pager.pages[id: a]?.queue.activeModal == nil)
 		pager.send(.pages(.element(id: b, action: .player(.openDetails))))
-		let otherID = try #require(pager.pages[id: b]?.player.details?.id)
+		let otherID = try #require(pager.pages[id: b]?.player.$details.entries.first?.id)
 		pager.send(.pages(.element(id: b, action: .queue(.presentersChanged([otherID])))))
 		let otherSheet = try #require(pager.pages[id: b]?.queue.activeModal)
 		pager.send(.pages(.element(id: a, action: .queue(.finished(sheet.id)))))
@@ -136,12 +135,12 @@ struct StreamPagesTests {
 		let pager = makeStore(uuid: .constant(UUID()))
 		let a = pager.pages[0].id, b = pager.pages[1].id
 		pager.send(.pages(.element(id: a, action: .chat(.messagesReceived(2)))))
-		let firstID = try #require(pager.pages[id: a]?.room.conversation.channel.chat.unreadPrompt?.id)
+		let firstID = try #require(pager.pages[id: a]?.room.conversation.channel.chat.$unreadPrompt.entries.first?.id)
 		pager.send(.pages(.element(id: a, action: .queue(.presentersChanged([firstID])))))
 		let first = try #require(pager.pages[id: a]?.queue.activeModal)
 		pager.send(.select(b))
 		pager.send(.pages(.element(id: b, action: .chat(.messagesReceived(3)))))
-		let secondID = try #require(pager.pages[id: b]?.room.conversation.channel.chat.unreadPrompt?.id)
+		let secondID = try #require(pager.pages[id: b]?.room.conversation.channel.chat.$unreadPrompt.entries.first?.id)
 		pager.send(.pages(.element(id: b, action: .queue(.presentersChanged([secondID])))))
 		let second = try #require(pager.pages[id: b]?.queue.activeModal)
 		#expect(first.id == second.id)
@@ -149,7 +148,7 @@ struct StreamPagesTests {
 		#expect(pager.pages[id: b]?.room.conversation.channel.chat.unreadCount == 0)
 		pager.send(.select(a))
 		#expect(pager.pages[id: a]?.queue.activeModal == nil)
-		#expect(pager.pages[id: a]?.room.conversation.channel.chat.unreadPrompt == nil)
+		#expect(pager.pages[id: a]?.room.conversation.channel.chat.$unreadPrompt.entries.isEmpty == true)
 		#expect(pager.pages[id: a]?.room.conversation.channel.chat.unreadCount == 2)
 	}
 
@@ -163,17 +162,18 @@ struct StreamPagesTests {
 		let hidden = try #require(pager.pages[id: b])
 		let chat = hidden.room.conversation.channel.chat
 		#expect(chat.unreadCount == 3 && chat.syncCount == 1)
-		#expect(chat.unreadPrompt == nil && chat.toast == nil)
-		#expect(hidden.room.conversation.channel.activities.isEmpty)
-		#expect(hidden.queue == .init(streamID: b, visibility: .offscreen))
+		#expect(chat.$unreadPrompt.entries.isEmpty && chat.$toast.entries.isEmpty)
+		#expect(hidden.room.conversation.channel.$activityToast.entries.isEmpty)
+		#expect(hidden.queue == .init(queueID: b, visibility: .offscreen))
 
 		pager.send(.select(b))
-		#expect(pager.pages[id: b]?.queue == .init(streamID: b))
+		#expect(pager.pages[id: b]?.queue == .init(queueID: b))
 		pager.send(.pages(.element(id: b, action: .chat(.messagesReceived(1)))))
-		let prompt = try #require(pager.pages[id: b]?.room.conversation.channel.chat.unreadPrompt)
-		#expect(prompt.count == 4)
-		pager.send(.pages(.element(id: b, action: .queue(.presentersChanged([prompt.id])))))
-		#expect(pager.pages[id: b]?.queue.activeModal?.id == prompt.id)
+		let promptID = try #require(pager.pages[id: b]?.room.conversation.channel.chat.$unreadPrompt.entries.first?.id)
+		#expect(pager.pages[id: b]?.room.conversation.channel.chat.unreadPrompt == nil)
+		pager.send(.pages(.element(id: b, action: .queue(.presentersChanged([promptID])))))
+		#expect(pager.pages[id: b]?.queue.activeModal?.id == promptID)
+		#expect(pager.pages[id: b]?.room.conversation.channel.chat.unreadPrompt?.count == 4)
 		#expect(pager.pages[id: a]?.queue.events.isEmpty == true)
 	}
 
@@ -182,11 +182,11 @@ struct StreamPagesTests {
 		let a = pager.pages[0].id, b = pager.pages[1].id
 		let editorID = try #require(pager.pages[id: a]?.editors.first?.id)
 		pager.send(.pages(.element(id: a, action: .editors(.element(id: editorID, action: .editTapped)))))
-		let draftID = try #require(pager.pages[id: a]?.editors[id: editorID]?.draft?.id)
+		let draftID = try #require(pager.pages[id: a]?.editors[id: editorID]?.$draft.entries.first?.id)
 		pager.send(.select(b))
 		pager.send(.select(a))
 		pager.send(.pages(.element(id: a, action: .queue(.presentersChanged([draftID])))))
-		#expect(pager.pages[id: a]?.editors[id: editorID]?.draft == nil)
+		#expect(pager.pages[id: a]?.editors[id: editorID]?.$draft.entries.isEmpty == true)
 		#expect(pager.pages[id: a]?.queue.events.isEmpty == true)
 		#expect(pager.pages[id: a]?.queue.activeModal == nil)
 	}

@@ -25,7 +25,11 @@ struct PlayerDetailsView: View {
 				}
 				Section {
 					LabeledContent("Completed syncs", value: "\(store.room.conversation.channel.chat.syncCount)")
-					LabeledContent("Chat alert state", value: store.room.conversation.channel.chat.alert == nil ? "Empty" : "Set")
+					LabeledContent("Chat alert request", value: store.room.conversation.channel.chat.$alert.entries.isEmpty ? "None" : "Requested")
+					LabeledContent("Chat alert destination", value: store.room.conversation.channel.chat.alert == nil ? "None" : "Granted")
+					LabeledContent("Channel toast lifecycle", value: store.room.conversation.channel.lastToastLifecycle?.label ?? "None")
+					LabeledContent("Channel toast request", value: store.room.conversation.channel.$toast.entries.isEmpty ? "None" : "Requested")
+					LabeledContent("Channel toast destination", value: store.room.conversation.channel.toast ?? "None")
 					LabeledContent("Waiting requests", value: "\(store.queue.pending.count)")
 				} footer: {
 					Text("A simulated sync completes after six seconds. Close the sheet to see the queued toast.")

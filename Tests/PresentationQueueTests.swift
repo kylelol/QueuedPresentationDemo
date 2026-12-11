@@ -5,7 +5,7 @@ import Testing
 
 @MainActor
 struct PresentationQueueTests {
-	typealias Queue = PresentationQueueFeature
+	typealias Queue = StreamPresentationQueue
 	typealias Request = Queue.Request
 	typealias Event = Queue.Event
 	private typealias SchedulerStore = TestStore<Queue.State, SchedulerAction>
@@ -107,10 +107,9 @@ struct PresentationQueueTests {
 		await enqueue(later, in: store)
 		await store.send(.queue(.alertButtonTapped(later.id, .chat(.retry))))
 		await store.send(.queue(.alertButtonTapped(alert.id, .chat(.retry)))) {
-			$0.events.append(Event(request: alert, phase: .interacted))
+			$0.events.append(Event(request: alert, phase: .interacted, response: .chat(.retry)))
 			$0.modalDismissal = .native
 		}
-		await store.receive(.queue(.delegate(.alertInteraction(alert.id, .chat(.retry)))))
 		await store.send(.queue(.alertButtonTapped(alert.id, .chat(.retry))))
 		await finish(alert, granting: later, in: store)
 		await store.send(.queue(.alertButtonTapped(alert.id, .chat(.retry))))
@@ -118,7 +117,7 @@ struct PresentationQueueTests {
 		await store.finish()
 
 		#expect(store.state.interactionCount == 1)
-		#expect(recorded.value.filter { $0.phase == .interacted } == [Event(request: alert, phase: .interacted)])
+		#expect(recorded.value.filter { $0.phase == .interacted } == [Event(request: alert, phase: .interacted, response: .chat(.retry))])
 		#expect(recorded.value.count == store.state.events.count)
 	}
 
@@ -308,7 +307,7 @@ struct PresentationQueueTests {
 		await open(sheet, in: store)
 		await enqueue(next, in: store)
 
-		await store.send(.queue(.command(.dismiss(sheet.id)))) {
+		await store.send(.queue(.dismissModal(sheet.id))) {
 			$0.deadlines[sheet.id] = nil
 			$0.activeModal = next
 			$0.pending = []
@@ -353,10 +352,11 @@ struct PresentationQueueTests {
 	}
 
 	@Test(arguments: [false, true])
-	func urgencyPreservesOriginalOrderIncludingInPlacePromotion(promoteB: Bool) throws {
+	func urgencyPreservesOriginalOrderIncludingInPlacePromotion(promoteB: Bool) async throws {
+		let clock = TestClock<Duration>()
 		let queue = Store(initialState: Queue.State()) { Queue() } withDependencies: {
 			$0.uuid = .incrementing
-			$0.presentationClock = AnyClock(TestClock<Duration>())
+			$0.presentationClock = AnyClock(clock)
 		}
 		func editor(_ name: String) -> StreamPresentationIntent { .edit(.init(id: UUID(), name: name)) }
 		let blocker = editor("Blocker"), a = editor("A"), c = editor("C")
@@ -367,8 +367,11 @@ struct PresentationQueueTests {
 		#expect(queue.activeModal?.id == visible.id)
 		queue.send(.command(.submit([a, b, c, .reconnectChat])))
 		let originalB = try #require(queue.pending.first { $0.intent == b })
+		let deadline = try #require(queue.deadlines[originalB.id])
+		await clock.advance(by: .seconds(1))
 		queue.send(.command(.request(.playerNeedsAttention)))
 		if promoteB {
+			#expect(queue.deadlines[originalB.id] == deadline)
 			#expect(queue.pending[1].id == originalB.id && queue.pending[1].intent == .playerNeedsAttention)
 		}
 		let expected: [StreamPresentationIntent] = promoteB
@@ -587,7 +590,7 @@ struct PresentationQueueTests {
 			}
 		} withDependencies: {
 			$0.presentationClock = AnyClock(clock)
-			$0.queueAnalytics = QueueAnalytics(record: record)
+			$0[QueueAnalytics<StreamPresentationIntent>.self] = .init(record: record)
 		}
 	}
 
@@ -636,8 +639,8 @@ struct PresentationQueueTests {
 }
 
 // Synthetic combinations exercise the scheduler independently of the demo's policy table.
-private extension PresentationQueueFeature.Request {
-	init(id: UUID, kind: PresentationQueueFeature.Kind, priority: PresentationQueueFeature.Priority,
+private extension StreamPresentationQueue.Request {
+	init(id: UUID, kind: StreamPresentationQueue.Kind, priority: StreamPresentationQueue.Priority,
 		 interruptsVisibleToasts: Bool = false) {
 		let intent: StreamPresentationIntent = switch kind {
 		case .sheet: .playerDetails

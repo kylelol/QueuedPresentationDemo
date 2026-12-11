@@ -5,41 +5,40 @@ import Foundation
 struct PlayerFeature {
 	@ObservableState
 	struct State: Equatable {
-		@Presents var details: PlayerDetailsFeature.State?
-
-		var ownedPresentations: [OwnedPresentation] {
-			guard let details else { return [] }
-			if details.needsAttention { return [.init(id: details.id, intent: .playerNeedsAttention)] }
-			return [.init(id: details.id, intent: .playerDetails)]
-		}
+		@ObservationStateIgnored @QueuedPresentation var details: PlayerDetailsFeature.State?
 	}
 
 	enum Action {
 		case openDetails, attentionRequired
-		case details(PresentationAction<PlayerDetailsFeature.Action>)
-		case presentationEnded(UUID)
+		case details(QueuedPresentationAction<PlayerDetailsFeature.Action>)
 	}
 
 	@Dependency(\.uuid) var uuid
 
-	var body: some ReducerOf<Self> {
-		Reduce { state, action in
+	var body: StreamQueuedReducer<Self> {
+		StreamQueuedReducer<Self> { state, action in
 			switch action {
 			case .openDetails:
-				if state.details == nil { state.details = .init(id: uuid()) }
+				guard state.$details.entries.isEmpty else { return .none }
+				let id = uuid()
+				state.$details.request(id: id, .init(id: id))
 			case .attentionRequired:
-				if state.details == nil { state.details = .init(id: uuid()) }
-				state.details?.needsAttention = true
-			case .details(.presented(.close)):
-				state.details = nil
-			case let .presentationEnded(id):
-				if state.details?.id == id { state.details = nil }
+				if let entry = state.$details.entries.first {
+					state.$details.set(\.needsAttention, to: true, id: entry.id)
+				} else {
+					let id = uuid()
+					state.$details.request(id: id, .init(id: id, needsAttention: true))
+				}
+			case let .details(.presented(id, .close)):
+				state.$details.remove(id)
 			case .details:
 				break
 			}
 			return .none
 		}
-		.ifLet(\.$details, action: \.details) { PlayerDetailsFeature() }
+		.queuedPresentation(\.$details, action: \.details, intent: { _, details in
+			details.needsAttention ? .playerNeedsAttention : .playerDetails
+		}) { PlayerDetailsFeature() }
 	}
 }
 

@@ -3,40 +3,32 @@ import SwiftUI
 
 struct ChatView: View {
 	let store: StoreOf<ChatFeature>
-	let runAlertThenSheet: () -> Void
 
 	var body: some View {
-		VStack(alignment: .leading, spacing: 10) {
-			HStack {
-				Text("Chat").font(.title2.bold())
-				Spacer()
-				Label(store.connected ? "Connected" : "Disconnected",
-					  systemImage: store.connected ? "checkmark.circle.fill" : "bolt.slash.fill")
-					.font(.subheadline)
-					.foregroundStyle(store.connected ? Color.green : Color.orange)
+		VStack(alignment: .leading, spacing: 12) {
+			ExampleAction("Queue native alert", "Disconnect Chat. Choose Retry in the alert to reconnect and increment the retry count.", icon: "exclamationmark.bubble") {
+				store.send(.disconnected)
 			}
-			Text("Retry actions received: \(store.retries)")
-				.font(.subheadline.monospacedDigit())
-			LabeledContent("Unread messages", value: "\(store.unreadCount)")
-				.monospacedDigit()
-			Button("Receive 3 messages", systemImage: "bubble.left.and.bubble.right") {
+			Divider()
+			ExampleAction("Queue overlay alert", "Add three unread messages. Mark all as read on the custom card to clear the count.", icon: "bubble.left.and.bubble.right") {
 				store.send(.messagesReceived(3))
 			}
-			.buttonStyle(.borderedProminent)
-			Button("Run alert → sheet", systemImage: "arrow.right.square") {
-				runAlertThenSheet()
+			VStack(spacing: 5) {
+				LabeledContent("Chat", value: store.connected ? "Connected" : "Disconnected")
+				LabeledContent("Retry actions received", value: "\(store.retries)")
+				LabeledContent("Unread messages", value: "\(store.unreadCount)")
 			}
-			.buttonStyle(.bordered)
+			.font(.footnote.monospacedDigit())
 		}
-		.queuedAlert(store.alert, response: StreamAlertResponse.chat)
-		.queuedOverlayAlert(item: store.unreadPrompt, response: StreamAlertResponse.unreadPrompt) { prompt, respond, dismiss in
+		.queuedAlert(store.$alert, response: StreamAlertResponse.chat)
+		.queuedOverlayAlert(item: store.$unreadPrompt, response: StreamAlertResponse.unreadPrompt) { prompt, respond, dismiss in
 			UnreadMessagesCard(
 				unreadCount: prompt.count,
 				markAllRead: { respond(.markAllRead) },
 				later: dismiss
 			)
 		}
-		.queuedToast(item: store.toast) { notice, _ in
+		.queuedToast(store.$toast) { notice, _ in
 			DefaultToastBadge(message: notice.message)
 		}
 	}

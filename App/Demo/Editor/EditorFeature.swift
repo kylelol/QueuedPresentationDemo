@@ -16,15 +16,14 @@ struct EditorDraftFeature {
 		var closing = false
 	}
 
-	enum Action {
-		case textChanged(UUID, String)
-		case saveTapped(UUID)
-		case cancelTapped(UUID)
+	enum Action: Equatable {
+		case textChanged(String)
+		case saveTapped, cancelTapped
 	}
 
 	var body: some ReducerOf<Self> {
 		Reduce { state, action in
-			if case let .textChanged(id, text) = action, state.id == id, !state.closing {
+			if case let .textChanged(text) = action, !state.closing {
 				state.text = text
 			}
 			return .none
@@ -44,78 +43,62 @@ struct EditorFeature {
 		let owner: EditorOwner
 		var id: UUID { owner.id }
 		var savedText = ""
-		@Presents var draft: EditorDraftFeature.State?
-		var saveNotices: IdentifiedArrayOf<QueuedNotice> = []
+		@ObservationStateIgnored @QueuedPresentation var draft: EditorDraftFeature.State?
+		@ObservationStateIgnored @QueuedPresentation var saveToast: String?
 		var saving: Save?
-		var isIdle: Bool { draft == nil && saving == nil && saveNotices.isEmpty }
+		var isIdle: Bool { $draft.entries.isEmpty && saving == nil && $saveToast.entries.isEmpty }
 	}
 
 	enum Action {
 		case editTapped
-		case draft(PresentationAction<EditorDraftFeature.Action>)
+		case saveToast(QueuedPresentationAction<Never>)
+		case draft(QueuedPresentationAction<EditorDraftFeature.Action>)
 		case saveCompleted(UUID)
-		case closing(UUID)
-		case presentationEnded(UUID)
+		case cancelRequest(UUID)
 	}
 
 	@Dependency(\.continuousClock) var clock
 	@Dependency(\.uuid) var uuid
 
-	var body: some ReducerOf<Self> {
-		Reduce { state, action in
+	var body: StreamQueuedReducer<Self> {
+		StreamQueuedReducer<Self> { state, action in
 			switch action {
 			case .editTapped:
-				if state.draft == nil, state.saving == nil {
-					state.draft = EditorDraftFeature.State(id: uuid(), title: state.owner.name, text: state.savedText)
-				}
+				guard state.$draft.entries.isEmpty, state.saving == nil else { return .none }
+				let id = uuid()
+				state.$draft.request(id: id, .init(id: id, title: state.owner.name, text: state.savedText))
 
-			case let .draft(.presented(.saveTapped(id))):
+			case let .draft(.presented(id, .saveTapped)):
 				guard let draft = state.draft, draft.id == id, !draft.closing, state.saving == nil else { return .none }
 				state.saving = Save(requestID: id, text: draft.text)
-				state.draft = nil
-				// The owner receives the acknowledgement after the draft is dismissed.
+				state.$draft.remove(id)
 				return .run { [clock] send in
 					try await clock.sleep(for: .milliseconds(100))
 					await send(.saveCompleted(id))
 				}
 
-			case let .draft(.presented(.cancelTapped(id))):
-				if let draft = state.draft, draft.id == id, !draft.closing { state.draft = nil }
+			case let .draft(.presented(id, .cancelTapped)):
+				guard state.draft?.closing == false else { return .none }
+				state.$draft.remove(id)
 
 			case let .saveCompleted(id):
 				guard let save = state.saving, save.requestID == id else { return .none }
 				state.savedText = save.text
 				state.saving = nil
-				let notice = QueuedNotice("\(state.owner.name) saved")
-				state.saveNotices.append(notice)
+				state.$saveToast.append("\(state.owner.name) saved")
 
-			case let .closing(id):
-				if state.draft?.id == id { state.draft?.closing = true }
+			case let .draft(.lifecycle(id, .dismissing)):
+				state.$draft.update(id: id) { $0.closing = true }
 
-			case let .presentationEnded(id):
-				state.clearPresentation(id: id)
+			case let .cancelRequest(id):
+				state.$draft.remove(id)
 
-			case .draft:
+			case .draft, .saveToast:
 				break
 			}
 			return .none
 		}
-		.ifLet(\.$draft, action: \.draft) { EditorDraftFeature() }
-	}
-}
-
-extension EditorFeature.State {
-	var ownedPresentations: [OwnedPresentation] {
-		var items: [OwnedPresentation] = []
-		if let draft { items.append(.init(id: draft.id, intent: .edit(owner))) }
-		for notice in saveNotices {
-			items.append(.init(id: notice.id, intent: .activity(notice.message)))
-		}
-		return items
-	}
-
-	mutating func clearPresentation(id: UUID) {
-		if draft?.id == id { draft = nil }
-		saveNotices.remove(id: id)
+		.queuedPresentation(\.$saveToast, action: \.saveToast, intent: { _, message in .activity(message) })
+		.queuedPresentation(\.$draft, action: \.draft, intent: { editor, _ in .edit(editor.owner) }) { EditorDraftFeature() }
 	}
 }

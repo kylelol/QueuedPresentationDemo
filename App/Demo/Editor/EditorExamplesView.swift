@@ -6,7 +6,8 @@ struct EditorExamplesView: View {
 
 	var body: some View {
 		VStack(alignment: .leading, spacing: 10) {
-			Text("Editors").font(.title2.bold())
+			Text("Queue both editors. Save or cancel Editor A to open Editor B with its own draft.")
+				.font(.subheadline).foregroundStyle(.secondary)
 			ForEach(store.scope(state: \.editors, action: \.editors)) { editor in
 				if editor.state.id != store.unmountedDemoEditorID { EditorRow(store: editor) }
 			}
@@ -17,7 +18,7 @@ struct EditorExamplesView: View {
 }
 
 struct EditorRow: View {
-	@Bindable var store: StoreOf<EditorFeature>
+	let store: StoreOf<EditorFeature>
 
 	var body: some View {
 		Button {
@@ -28,11 +29,11 @@ struct EditorRow: View {
 		}
 		.buttonStyle(.plain)
 		.disabled(store.saving != nil)
-		.queuedSheet(item: $store.scope(\.draft, action: \.draft)) { draftStore in
+		.queuedSheet(store: store, state: \.$draft, action: \.draft) { draftStore in
 			EditorSheet(store: draftStore)
 		}
-		.queuedToasts(items: store.saveNotices) { notice, dismiss in
-			StreamScreen.ActivityToast(message: notice.message, dismiss: dismiss)
+		.queuedToast(store.$saveToast) { message, dismiss in
+			StreamScreen.ActivityToast(message: message, dismiss: dismiss)
 		}
 	}
 }

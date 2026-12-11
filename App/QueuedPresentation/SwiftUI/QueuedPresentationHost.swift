@@ -1,10 +1,10 @@
 import ComposableArchitecture
 import SwiftUI
 
-/// A child supplies the view for one destination ID. SwiftUI keeps the factory inside this room's view tree.
 struct QueuedViewDeclaration {
 	let site: PresentationSource
-	let render: @MainActor (StoreOf<PresentationQueueFeature>, PresentationQueueFeature.Request) -> AnyView
+	let canRender: Bool
+	let render: @MainActor (PresentationGrant) -> AnyView
 }
 
 private struct QueuedViewsKey: PreferenceKey {
@@ -17,19 +17,26 @@ private struct QueuedViewsKey: PreferenceKey {
 
 extension View {
 	/// Collect descendant declarations and mount the views granted by this queue.
-	func queuedPresentationHost(_ queue: StoreOf<PresentationQueueFeature>, isSelected: Bool = true) -> some View {
+	func queuedPresentationHost<Intent>(_ queue: StoreOf<PresentationQueueFeature<Intent>>, isSelected: Bool = true) -> some View {
 		modifier(QueuedPresentationHost(queue: queue, isSelected: isSelected))
 	}
 
+	func registerQueuedView<Item: Identifiable, Content: View>(
+		_ item: Item?, fileID: String, line: UInt,
+		@ViewBuilder render: @escaping @MainActor (Item, PresentationGrant) -> Content
+	) -> some View where Item.ID == UUID {
+		registerQueuedViews(item.map { [$0] } ?? [], fileID: fileID, line: line, render: render)
+	}
+
 	func registerQueuedViews<Items: Collection, Content: View>(
-		_ items: Items, fileID: String, line: UInt,
-		@ViewBuilder render: @escaping @MainActor (Items.Element, StoreOf<PresentationQueueFeature>, PresentationQueueFeature.Request) -> Content
+		_ items: Items, canRender: (Items.Element) -> Bool = { _ in true }, fileID: String, line: UInt,
+		@ViewBuilder render: @escaping @MainActor (Items.Element, PresentationGrant) -> Content
 	) -> some View where Items.Element: Identifiable, Items.Element.ID == UUID {
 		let site = PresentationSource(fileID: fileID, line: line)
 		var additions: [UUID: QueuedViewDeclaration] = [:]
 		for item in items {
-			additions[item.id] = QueuedViewDeclaration(site: site) { queue, grant in
-				AnyView(render(item, queue, grant))
+			additions[item.id] = QueuedViewDeclaration(site: site, canRender: canRender(item)) { grant in
+				AnyView(render(item, grant))
 			}
 		}
 		return transformPreference(QueuedViewsKey.self) { declarations in
@@ -38,8 +45,8 @@ extension View {
 	}
 }
 
-private struct QueuedPresentationHost: ViewModifier {
-	let queue: StoreOf<PresentationQueueFeature>
+private struct QueuedPresentationHost<Intent: QueuedPresentationIntent>: ViewModifier {
+	let queue: StoreOf<PresentationQueueFeature<Intent>>
 	let isSelected: Bool
 	@State private var visibleOverlayID: UUID?
 	@State private var isMounted = false
@@ -60,7 +67,6 @@ private struct QueuedPresentationHost: ViewModifier {
 						}
 					}
 				}
-				// Selection can change while SwiftUI keeps this page mounted.
 				.onAppear {
 					isMounted = true
 					report(presenterIDs)
@@ -73,7 +79,7 @@ private struct QueuedPresentationHost: ViewModifier {
 					report([])
 				}
 			}
-			// A room consumes its own preferences, even when another host wraps it.
+			// A host consumes its own preferences, even when another host wraps it.
 			.transformPreference(QueuedViewsKey.self) { $0.removeAll() }
 	}
 
@@ -84,9 +90,9 @@ private struct QueuedPresentationHost: ViewModifier {
 	}
 }
 
-private struct QueuedModalSlot: View {
-	let queue: StoreOf<PresentationQueueFeature>
-	let grant: PresentationQueueFeature.Request
+private struct QueuedModalSlot<Intent: QueuedPresentationIntent>: View {
+	let queue: StoreOf<PresentationQueueFeature<Intent>>
+	let grant: PresentationQueueFeature<Intent>.Request
 	let declaration: QueuedViewDeclaration?
 	@Binding var visibleOverlayID: UUID?
 
@@ -94,8 +100,8 @@ private struct QueuedModalSlot: View {
 	@State private var mountedNative: QueuedViewDeclaration?
 
 	var body: some View {
-		if let view = declaration ?? mountedNative {
-			view.render(queue, grant)
+		if let view = declaration.flatMap({ $0.canRender ? $0 : nil }) ?? mountedNative {
+			view.render(PresentationGrant(queue, id: grant.id))
 				.onAppear {
 					if grant.kind == .overlayAlert {
 						visibleOverlayID = grant.id

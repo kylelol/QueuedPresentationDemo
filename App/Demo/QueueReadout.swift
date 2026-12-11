@@ -2,52 +2,40 @@ import ComposableArchitecture
 import SwiftUI
 
 struct QueueReadout: View {
-	let store: StoreOf<PresentationQueueFeature>
+	let store: StoreOf<StreamPresentationQueue>
 
 	var body: some View {
-		VStack(alignment: .leading, spacing: 10) {
-			Text("Presentation queue").font(.title2.bold())
-			VStack(spacing: 8) {
-				LabeledContent("Modal", value: modal)
-				LabeledContent("Toast overlays", value: toastPositions)
+		ExampleSection("This room’s queue") {
+			VStack(alignment: .leading, spacing: 6) {
+				LabeledContent("Top toast", value: store.activeToasts[.top]?.intent.title ?? "None")
+				LabeledContent("Bottom toast", value: store.activeToasts[.bottom]?.intent.title ?? "None")
+				LabeledContent("Sheet or alert", value: store.activeModal?.intent.title ?? "None")
 				LabeledContent("Waiting", value: "\(store.pending.count)")
-				LabeledContent("Alert actions", value: "\(store.interactionCount)")
-			}
-			.font(.subheadline.monospacedDigit())
-			.padding(14)
-			.background(.background, in: RoundedRectangle(cornerRadius: 12))
-			if !store.events.isEmpty {
-				Text("Recent events").font(.headline).padding(.top, 6)
-				ForEach(Array(store.events.suffix(8).enumerated()), id: \.offset) { entry in
-					VStack(alignment: .leading, spacing: 2) {
-						Text(entry.element.summary)
-						Text(entry.element.diagnostics)
-							.foregroundStyle(.secondary)
-					}
-					.font(.caption.monospaced())
-					.accessibilityElement(children: .combine)
+				if !store.pending.isEmpty {
+					let titles = store.pending.prefix(3).map(\.intent.title).joined(separator: ", ")
+					let remaining = store.pending.count - min(store.pending.count, 3)
+					Text(remaining > 0 ? "\(titles), and \(remaining) more" : titles)
+						.foregroundStyle(.secondary)
 				}
 			}
-		}
-	}
-
-	private var toastPositions: String {
-		let top = store.activeToasts[.top] != nil
-		let bottom = store.activeToasts[.bottom] != nil
-		switch (top, bottom) {
-		case (true, true): return "Top and bottom"
-		case (true, false): return "Top"
-		case (false, true): return "Bottom"
-		case (false, false): return "None"
-		}
-	}
-
-	private var modal: String {
-		switch store.activeModal?.kind {
-		case .sheet: store.activeModal?.intent.title ?? "Available"
-		case .alert: "Chat alert"
-		case .overlayAlert: "Unread messages overlay"
-		case .toast, nil: "Available"
+			.font(.subheadline.monospacedDigit())
+			DisclosureGroup("Recent events") {
+				if store.events.isEmpty {
+					Text("No requests yet.").font(.footnote).foregroundStyle(.secondary)
+				} else {
+					ForEach(Array(store.events.suffix(8).enumerated().reversed()), id: \.offset) { entry in
+						VStack(alignment: .leading, spacing: 2) {
+							Text(entry.element.summary)
+							Text(entry.element.diagnostics).foregroundStyle(.secondary)
+						}
+						.font(.caption.monospaced())
+						.frame(maxWidth: .infinity, alignment: .leading)
+						.padding(.vertical, 2)
+						.accessibilityElement(children: .combine)
+					}
+				}
+			}
+			.font(.subheadline.weight(.medium))
 		}
 	}
 }

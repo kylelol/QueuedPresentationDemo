@@ -2,6 +2,31 @@ import ComposableArchitecture
 import SwiftUI
 
 extension View {
+	func queuedToast<Request, Destination, Badge: View>(
+		_ presentation: QueuedPresentationState<Request, Destination>, fileID: String = #fileID, line: UInt = #line,
+		@ViewBuilder content: @escaping (Destination, @escaping () -> Void) -> Badge
+	) -> some View {
+		queuedToast(presentation, action: { (_: QueuedPresentationAction<Never>) in }, fileID: fileID, line: line) {
+			destination, _, dismiss in content(destination, dismiss)
+		}
+	}
+
+	func queuedToast<Request, Destination, Action, Badge: View>(
+		_ presentation: QueuedPresentationState<Request, Destination>,
+		action send: @escaping (QueuedPresentationAction<Action>) -> Void,
+		fileID: String = #fileID, line: UInt = #line,
+		@ViewBuilder content: @escaping (Destination, @escaping (Action) -> Void, @escaping () -> Void) -> Badge
+	) -> some View {
+		registerQueuedViews(presentation.entries, canRender: { $0.destination != nil }, fileID: fileID, line: line) { entry, grant in
+			if let destination = entry.destination {
+				content(destination, { action in
+					guard grant.isDisplayed() else { return }
+					send(.presented(id: grant.id, action))
+				}, { grant.finish() })
+			}
+		}
+	}
+
 	func queuedToast<Item: Identifiable, Badge: View>(
 		item: Item?, fileID: String = #fileID, line: UInt = #line,
 		@ViewBuilder content: @escaping (Item, @escaping () -> Void) -> Badge
@@ -13,16 +38,16 @@ extension View {
 		items: Items, fileID: String = #fileID, line: UInt = #line,
 		@ViewBuilder content: @escaping (Items.Element, @escaping () -> Void) -> Badge
 	) -> some View where Items.Element: Identifiable, Items.Element.ID == UUID {
-		registerQueuedViews(items, fileID: fileID, line: line) { item, queue, grant in
-			content(item) { queue.send(.finished(grant.id)) }
+		registerQueuedViews(items, fileID: fileID, line: line) { item, grant in
+			content(item) { grant.finish() }
 		}
 	}
 }
 
-struct ToastLane: View {
+struct ToastLane<Intent: QueuedPresentationIntent>: View {
 	@Environment(\.accessibilityReduceMotion) private var reduceMotion
-	let queue: StoreOf<PresentationQueueFeature>
-	let placement: PresentationQueueFeature.Placement
+	let queue: StoreOf<PresentationQueueFeature<Intent>>
+	let placement: ToastPlacement
 	let declarations: [UUID: QueuedViewDeclaration]
 
 	var body: some View {
@@ -31,8 +56,8 @@ struct ToastLane: View {
 		Color.clear
 			.allowsHitTesting(false)
 			.overlay(alignment: placement == .top ? .top : .bottom) {
-				if let grant, let view {
-					view.render(queue, grant)
+				if let grant, let view, view.canRender {
+					view.render(PresentationGrant(queue, id: grant.id))
 						.padding(.horizontal)
 						.padding(.vertical, 12)
 						.onAppear {
@@ -45,7 +70,7 @@ struct ToastLane: View {
 				}
 			}
 			.clipped()
-			.animation(.easeOut(duration: 0.24), value: view == nil ? nil : grant?.id)
+			.animation(.easeOut(duration: 0.24), value: view?.canRender == true ? grant?.id : nil)
 	}
 
 	private var transition: AnyTransition {
@@ -56,19 +81,5 @@ struct ToastLane: View {
 			insertion: effect.animation(.easeOut(duration: 0.24).delay(0.14)),
 			removal: effect.animation(.easeIn(duration: 0.14))
 		)
-	}
-}
-
-struct DefaultToastBadge: View {
-	let message: String
-
-	var body: some View {
-		Label(message, systemImage: "info.circle.fill")
-			.font(.subheadline.weight(.semibold))
-			.padding(.horizontal, 18)
-			.padding(.vertical, 12)
-			.background(.regularMaterial, in: Capsule())
-			.shadow(color: .black.opacity(0.16), radius: 8, y: 3)
-			.allowsHitTesting(false)
 	}
 }

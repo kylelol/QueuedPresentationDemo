@@ -1,36 +1,25 @@
 import ComposableArchitecture
 import Foundation
-import OSLog
+
+enum ModalDismissal: Equatable { case native, withdrawal }
 
 @Reducer
-struct PresentationQueueFeature {
-	enum Placement: String, Hashable, Sendable { case top, bottom }
+struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
+	typealias Placement = ToastPlacement
+	typealias Kind = QueuedPresentationKind
+	typealias Priority = QueuedPresentationPriority
 
-	enum Kind: Equatable, Sendable {
-		case sheet, alert, overlayAlert, toast(Placement)
-
-		var label: String {
-			switch self {
-			case .sheet: "sheet"
-			case .alert: "alert"
-			case .overlayAlert: "overlay alert"
-			case let .toast(edge): "\(edge.rawValue) toast"
-			}
-		}
-	}
 	enum Visibility: Equatable { case selected, awaitingDismissal, offscreen }
-	enum ModalDismissal: Equatable { case native, withdrawal }
-	enum Priority: Sendable { case normal, high }
 
 	struct Request: Equatable, Identifiable, Sendable {
 		let id: UUID
-		let intent: StreamPresentationIntent
+		let intent: Intent
 		let kind: Kind
 		let priority: Priority
 		let interruptsVisibleToasts: Bool
 		let source: PresentationSource
 
-		init(id: UUID, intent: StreamPresentationIntent, kind: Kind, priority: Priority,
+		init(id: UUID, intent: Intent, kind: Kind, priority: Priority,
 			 interruptsVisibleToasts: Bool = false, source: PresentationSource) {
 			self.id = id
 			self.intent = intent
@@ -44,18 +33,21 @@ struct PresentationQueueFeature {
 	struct Event: Equatable, Sendable {
 		enum Phase: String, Sendable {
 			case requested, granted, deferred, finished, withdrawn, expired, cancelled, escalated, coalesced, interacted
+			case appeared, timedOut = "timed out", presenterRemoved = "presenter removed"
 			case presenterAttached = "presenter attached"
 		}
 		let request: Request
 		let phase: Phase
 		let source: PresentationSource
 		let modifierSite: PresentationSource?
+		let response: Intent.Response?
 
-		init(request: Request, phase: Phase, source: PresentationSource? = nil, modifierSite: PresentationSource? = nil) {
+		init(request: Request, phase: Phase, source: PresentationSource? = nil, modifierSite: PresentationSource? = nil, response: Intent.Response? = nil) {
 			self.request = request
 			self.phase = phase
 			self.source = source ?? request.source
 			self.modifierSite = modifierSite
+			self.response = response
 		}
 
 		var summary: String {
@@ -69,15 +61,24 @@ struct PresentationQueueFeature {
 		}
 	}
 
+	/// Remember the last declared intent even if the scheduler coalesced a promotion.
+	struct Registration: Identifiable, Equatable {
+		let id: UUID
+		let ownerID: PresentationOwnerID
+		let intent: Intent
+	}
+
 	@ObservableState
 	struct State: Equatable {
-		let streamID: UUID
+		let queueID: UUID
 		var visibility: Visibility
 
-		init(streamID: UUID = UUID(), visibility: Visibility = .selected) {
-			self.streamID = streamID
+		init(queueID: UUID = UUID(), visibility: Visibility = .selected) {
+			self.queueID = queueID
 			self.visibility = visibility
 		}
+		// Screen-local occurrence → wrapper identity, retained through native dismissal.
+		var registrations: IdentifiedArrayOf<Registration> = []
 		var availablePresenterIDs: Set<UUID> = []
 		// Keep each original deadline through mount changes and in-place priority promotions.
 		var deadlines: [UUID: AnyClock<Duration>.Instant] = [:]
@@ -91,12 +92,17 @@ struct PresentationQueueFeature {
 		// This visit’s event history is also its ledger of consumed attempt IDs.
 		var events: [Event] = []
 		var interactionCount: Int { events.count { $0.phase == .interacted } }
-		var invalidatedIDs: Set<UUID> {
-			Set(events.lazy.filter { $0.phase == .expired || $0.phase == .cancelled }.map(\.request.id))
+		func outstanding(_ intent: Intent) -> Request? {
+			outstanding(where: { $0.intent == intent })
 		}
-		func outstanding(_ intent: StreamPresentationIntent) -> Request? {
-			if let modal = activeModal, modal.intent == intent, modal.id != dismissingModalID { return modal }
-			return activeToasts.values.first { $0.intent == intent } ?? pending.first { $0.intent == intent }
+
+		fileprivate func outstanding(where matches: (Request) -> Bool) -> Request? {
+			granted(where: matches) ?? pending.first(where: matches)
+		}
+
+		fileprivate func granted(where matches: (Request) -> Bool) -> Request? {
+			if let modal = activeModal, modal.id != dismissingModalID, matches(modal) { return modal }
+			return activeToasts.values.first(where: matches)
 		}
 
 		func grantedRequest(_ id: UUID) -> Request? {
@@ -158,34 +164,32 @@ struct PresentationQueueFeature {
 	}
 
 	enum Action: Equatable {
-		case command(PresentationCommand)
+		case command(PresentationCommand<Intent>)
 		case resumeAdmissions, endVisit
 		case presentersChanged(Set<UUID>)
-		case toastAppeared(UUID)
-		case modalPresenterMounted(UUID)
+		case toastAppeared(UUID), toastTimedOut(UUID)
+		case modalPresenterMounted(UUID), modalAppeared(UUID)
 		case presenterAttached(UUID, at: PresentationSource)
 		case dismissModal(UUID)
-		case alertButtonTapped(UUID, StreamAlertResponse)
-		case delegate(Delegate)
+		case alertButtonTapped(UUID, Intent.Response)
 		case finished(UUID)
 		case expired(UUID)
 
-		enum Delegate: Equatable { case alertInteraction(UUID, StreamAlertResponse) }
 	}
 
-	static let toastDuration: Duration = .seconds(4)
-	static let pendingLifetime: Duration = .seconds(60)
+	static var toastDuration: Duration { .seconds(4) }
+	static var pendingLifetime: Duration { .seconds(60) }
 	@Dependency(\.uuid) var uuid
 	@Dependency(\.presentationClock) var clock
-	@Dependency(\.queueAnalytics) var analytics
+	@Dependency(QueueAnalytics<Intent>.self) var analytics
 
 	private struct DisplayID: Hashable {
-		let streamID: UUID
+		let queueID: UUID
 		let attemptID: UUID
 	}
 
 	private struct ExpiryID: Hashable {
-		let streamID: UUID
+		let queueID: UUID
 		let attemptID: UUID
 	}
 
@@ -195,10 +199,10 @@ struct PresentationQueueFeature {
 			switch action {
 			case .endVisit:
 				guard state.visibility == .awaitingDismissal, state.mountedModalID == nil else { return .none }
-				let streamID = state.streamID
-				let expiryTimers = state.deadlines.keys.map { Effect<Action>.cancel(id: ExpiryID(streamID: streamID, attemptID: $0)) }
-				let displayTimers = state.displayedToasts.map { Effect<Action>.cancel(id: DisplayID(streamID: streamID, attemptID: $0)) }
-				state = State(streamID: streamID, visibility: .offscreen)
+				let queueID = state.queueID
+				let expiryTimers = state.deadlines.keys.map { Effect<Action>.cancel(id: ExpiryID(queueID: queueID, attemptID: $0)) }
+				let displayTimers = state.displayedToasts.map { Effect<Action>.cancel(id: DisplayID(queueID: queueID, attemptID: $0)) }
+				state = State(queueID: queueID, visibility: .offscreen)
 				return .merge(expiryTimers + displayTimers)
 
 			case .resumeAdmissions:
@@ -221,17 +225,29 @@ struct PresentationQueueFeature {
 				return withdraw(request.id, in: &state)
 
 			case let .toastAppeared(id):
-				guard state.activeToasts.values.contains(where: { $0.id == id }),
+				guard let request = state.activeToasts.values.first(where: { $0.id == id }),
 					  state.displayedToasts.insert(id).inserted else { return .none }
-				return .run { [clock] send in
+				let appearance = record([Event(request: request, phase: .appeared)], in: &state)
+				let timer = Effect<Action>.run { [clock] send in
 					try await clock.sleep(for: Self.toastDuration)
-					await send(.finished(id))
+					await send(.toastTimedOut(id))
 				}
-				.cancellable(id: DisplayID(streamID: state.streamID, attemptID: id))
+				.cancellable(id: DisplayID(queueID: state.queueID, attemptID: id))
+				return .merge(appearance, timer)
+
+			case let .toastTimedOut(id):
+				guard state.displayedToasts.contains(id), let request = state.release(id) else { return .none }
+				return schedule(after: Event(request: request, phase: .timedOut), in: &state)
 
 			case let .modalPresenterMounted(id):
 				if state.activeModal?.id == id { state.mountedModalID = id }
 				return .none
+
+			case let .modalAppeared(id):
+				guard let modal = state.activeModal, modal.id == id, state.modalDismissal == nil,
+					  state.events.last(where: { $0.request.id == id && ($0.phase == .granted || $0.phase == .appeared) })?.phase == .granted
+				else { return .none }
+				return record([Event(request: modal, phase: .appeared)], in: &state)
 
 			case let .presenterAttached(id, site):
 				guard let grant = state.grantedRequest(id), state.dismissingModalID != id else { return .none }
@@ -239,21 +255,18 @@ struct PresentationQueueFeature {
 				guard !state.events.contains(event) else { return .none }
 				return record([event], in: &state)
 
-			case let .dismissModal(id), let .command(.dismiss(id)):
+			case let .dismissModal(id):
 				return dismissModal(id, in: &state)
 
 			case let .alertButtonTapped(id, response):
 				guard let active = state.activeModal, active.id == id,
 					  (active.kind == .alert && state.mountedModalID == id || active.kind == .overlayAlert),
-					  response.belongs(to: active.intent),
+					  active.intent.accepts(response),
 					  state.modalDismissal != .withdrawal,
-					  !state.events.contains(Event(request: active, phase: .interacted)) else { return .none }
-				let interaction = record([Event(request: active, phase: .interacted)], in: &state)
+					  !state.events.contains(where: { $0.request.id == id && $0.phase == .interacted }) else { return .none }
+				let interaction = record([Event(request: active, phase: .interacted, response: response)], in: &state)
 				let dismissal = dismissModal(id, in: &state)
-				return .merge(interaction, dismissal, .send(.delegate(.alertInteraction(id, response))))
-
-			case .delegate:
-				return .none
+				return .merge(interaction, dismissal)
 
 			case let .finished(id):
 				let wasWithdrawn = state.activeModal?.id == id && state.modalDismissal == .withdrawal
@@ -277,29 +290,25 @@ struct PresentationQueueFeature {
 		return .none
 	}
 
-	func submit(_ intent: StreamPresentationIntent, id: UUID? = nil, source: PresentationSource, in state: inout State) -> Effect<Action> {
+	func submit(_ intent: Intent, id: UUID? = nil, source: PresentationSource, in state: inout State) -> Effect<Action> {
 		// A newly submitted occurrence cannot coalesce into one whose timer is already due.
 		let expired = takeExpired(in: &state)
-		if intent.coalesces, let existing = state.outstanding(intent) {
+		// An owner advertises its own occurrence ID. Merging different owner IDs would orphan its presenter.
+		func matchesOwner(_ request: Request) -> Bool { id == nil || id == request.id }
+		if let existing = state.outstanding(where: { request in
+			matchesOwner(request) && ((intent.coalesces && request.intent == intent) || request.intent.supersedes(intent))
+		}) {
 			return schedule(recording: expired + [Event(request: existing, phase: .coalesced, source: source)], in: &state)
 		}
-		switch intent {
-		case .playerDetails:
-			if let urgent = state.outstanding(.playerNeedsAttention) {
-				return schedule(recording: expired + [Event(request: urgent, phase: .coalesced, source: source)], in: &state)
-			}
-		case .playerNeedsAttention:
-			if let active = state.activeModal, active.intent == .playerDetails && state.modalDismissal == nil {
-				return schedule(recording: expired + [Event(request: active, phase: .coalesced, source: source)], in: &state)
-			}
-			if let index = state.pending.firstIndex(where: { $0.intent == .playerDetails }) {
-				let original = state.pending[index]
-				let urgent = Request(id: original.id, intent: intent, source: original.source)
-				state.pending[index] = urgent
-				return schedule(recording: expired + [Event(request: urgent, phase: .escalated, source: source)], in: &state)
-			}
-		default:
-			break
+		func superseded(_ request: Request) -> Bool { matchesOwner(request) && intent.supersedes(request.intent) }
+		if let active = state.granted(where: superseded) {
+			return schedule(recording: expired + [Event(request: active, phase: .coalesced, source: source)], in: &state)
+		}
+		if let index = state.pending.firstIndex(where: superseded) {
+			let original = state.pending[index]
+			let promoted = Request(id: original.id, intent: intent, source: original.source)
+			state.pending[index] = promoted
+			return schedule(recording: expired + [Event(request: promoted, phase: .escalated, source: source)], in: &state)
 		}
 		return enqueue(Request(id: id ?? uuid(), intent: intent, source: source), in: &state, recording: expired)
 	}
@@ -324,15 +333,15 @@ struct PresentationQueueFeature {
 		state.deadlines[request.id] = deadline
 		let admission = schedule(recording: earlier + [Event(request: request, phase: .requested)], in: &state)
 		guard !state.isGranted(request.id) else { return admission }
-		return .merge(admission, expiryEffect(for: request.id, deadline: deadline, streamID: state.streamID))
+		return .merge(admission, expiryEffect(for: request.id, deadline: deadline, queueID: state.queueID))
 	}
 
-	private func expiryEffect(for id: UUID, deadline: AnyClock<Duration>.Instant, streamID: UUID) -> Effect<Action> {
+	private func expiryEffect(for id: UUID, deadline: AnyClock<Duration>.Instant, queueID: UUID) -> Effect<Action> {
 		.run { [clock] send in
 			try await clock.sleep(until: deadline)
 			await send(.expired(id))
 		}
-		.cancellable(id: ExpiryID(streamID: streamID, attemptID: id), cancelInFlight: true)
+		.cancellable(id: ExpiryID(queueID: queueID, attemptID: id), cancelInFlight: true)
 	}
 
 	private func reconcilePresenters(in state: inout State) -> Effect<Action> {
@@ -348,7 +357,7 @@ struct PresentationQueueFeature {
 			if state.displayedToasts.contains(toast.id) {
 				// The current visit still owns its presenters until a deferred page switch commits.
 				guard state.visibility == .selected else { continue }
-				completed.append(Event(request: toast, phase: .finished))
+				completed.append(Event(request: toast, phase: .presenterRemoved))
 			} else {
 				deferred.append(toast)
 			}
@@ -362,7 +371,7 @@ struct PresentationQueueFeature {
 			state.pending = state.events.compactMap { $0.phase == .requested ? waiting[$0.request.id] : nil }
 			for request in deferred {
 				if let deadline = state.deadlines[request.id], clock.now < deadline {
-					effects.append(expiryEffect(for: request.id, deadline: deadline, streamID: state.streamID))
+					effects.append(expiryEffect(for: request.id, deadline: deadline, queueID: state.queueID))
 				}
 			}
 		}
@@ -389,15 +398,15 @@ struct PresentationQueueFeature {
 
 	private func schedule(recording initial: [Event], in state: inout State) -> Effect<Action> {
 		let events = initial + takeExpired(in: &state) + state.admitPending()
-		let streamID = state.streamID
+		let queueID = state.queueID
 		var effects: [Effect<Action>] = []
 		for event in events {
 			switch event.phase {
-			case .finished, .cancelled, .withdrawn, .expired:
+			case .finished, .timedOut, .presenterRemoved, .cancelled, .withdrawn, .expired:
 				state.deadlines[event.request.id] = nil
-				effects.append(.cancel(id: ExpiryID(streamID: streamID, attemptID: event.request.id)))
+				effects.append(.cancel(id: ExpiryID(queueID: queueID, attemptID: event.request.id)))
 			case .granted:
-				effects.append(.cancel(id: ExpiryID(streamID: streamID, attemptID: event.request.id)))
+				effects.append(.cancel(id: ExpiryID(queueID: queueID, attemptID: event.request.id)))
 			default:
 				break
 			}
@@ -405,7 +414,7 @@ struct PresentationQueueFeature {
 		let ended = state.displayedToasts.filter { !state.isGranted($0) }
 		for id in ended {
 			state.displayedToasts.remove(id)
-			effects.append(.cancel(id: DisplayID(streamID: streamID, attemptID: id)))
+			effects.append(.cancel(id: DisplayID(queueID: queueID, attemptID: id)))
 		}
 		if !events.isEmpty { effects.append(record(events, in: &state)) }
 		return .merge(effects)
@@ -425,31 +434,20 @@ struct PresentationQueueFeature {
 	}
 }
 
-struct QueueAnalytics: DependencyKey, Sendable {
-	var record: @Sendable (PresentationQueueFeature.Event) -> Void
-
-	static let liveValue = Self { event in
-		Logger(subsystem: "QueuedPresentationDemo", category: "Queue")
-			.info("\(event.summary, privacy: .public) · \(event.diagnostics, privacy: .public)")
-	}
-	static let testValue = Self { _ in }
-}
-
-extension DependencyValues {
-	var queueAnalytics: QueueAnalytics {
-		get { self[QueueAnalytics.self] }
-		set { self[QueueAnalytics.self] = newValue }
-	}
-}
-
-// A shared monotonic timebase lets admission compare deadlines and effects sleep until the same instant.
-private enum PresentationClockKey: DependencyKey {
-	static let liveValue = AnyClock(ContinuousClock())
-}
-
-extension DependencyValues {
-	var presentationClock: AnyClock<Duration> {
-		get { self[PresentationClockKey.self] }
-		set { self[PresentationClockKey.self] = newValue }
+extension PresentationQueueFeature.Event.Phase {
+	var lifecycle: QueuedPresentationLifecycle? {
+		switch self {
+		case .requested: .queued
+		case .granted: .granted
+		case .appeared: .appeared
+		case .deferred: .deferred
+		case .finished: .ended(.dismissed)
+		case .timedOut: .ended(.timedOut)
+		case .presenterRemoved: .ended(.presenterRemoved)
+		case .withdrawn: .ended(.withdrawn)
+		case .expired: .ended(.expired)
+		case .cancelled: .ended(.interrupted)
+		case .coalesced, .escalated, .presenterAttached, .interacted: nil
+		}
 	}
 }

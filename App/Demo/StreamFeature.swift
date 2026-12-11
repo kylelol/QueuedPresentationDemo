@@ -6,12 +6,11 @@ import Foundation
 struct StreamFeature {
 	@ObservableState
 	struct State: Identifiable, Equatable {
-		var id: UUID { queue.streamID }
+		var id: UUID { queue.queueID }
 		var title = "Stream room"
-		var hasVisited = false
 		var player = PlayerFeature.State()
 		var room = RoomFeature.State()
-		var queue = PresentationQueueFeature.State()
+		var queue = StreamPresentationQueue.State()
 		var unmountedDemoEditorID: EditorOwner.ID?
 		var showsDemoEditor = false
 		var editors: IdentifiedArrayOf<EditorFeature.State> = [
@@ -21,10 +20,9 @@ struct StreamFeature {
 	}
 
 	enum Action {
-		case firstVisit
 		case player(PlayerFeature.Action)
 		case room(RoomFeature.Action)
-		case queue(PresentationQueueFeature.Action)
+		case queue(StreamPresentationQueue.Action)
 		case editors(IdentifiedActionOf<EditorFeature>)
 		case removeEditor(UUID)
 		case demo(Demo)
@@ -41,32 +39,20 @@ struct StreamFeature {
 	@Dependency(\.uuid) var uuid
 
 	var body: some ReducerOf<Self> {
-		StreamPresentationBridge {
-			Scope(state: \.player, action: \.player) { PlayerFeature() }
-			Scope(state: \.room, action: \.room) { RoomFeature() }
-			Scope(state: \.queue, action: \.queue) { PresentationQueueFeature() }
+		WithPresentationQueue(state: \State.queue, action: \Action.Cases.queue) {
+			QueuedScope(state: \.player, action: \.player) { PlayerFeature() }
+			QueuedScope(state: \.room, action: \.room) { RoomFeature() }
 			streamReducer
-				.forEach(\.editors, action: \.editors) { EditorFeature() }
+				.forEachQueued(\.editors, action: \.editors) { EditorFeature() }
+		}
+		.onChange(of: \.queue.visibility) { _, state in
+			state.queue.visibility == .offscreen ? .send(.channel(.visitEnded)) : .none
 		}
 	}
 
-	private var streamReducer: some ReducerOf<Self> {
-		Reduce { state, action in
+	private var streamReducer: StreamQueuedReducer<Self> {
+		StreamQueuedReducer<Self> { state, action in
 			switch action {
-			case .firstVisit:
-				guard !state.hasVisited else { return .none }
-				state.hasVisited = true
-				return .send(.chat(.listenForSync))
-			case let .queue(.delegate(.alertInteraction(id, response))):
-				let chat = state.room.conversation.channel.chat
-				switch response {
-				case let .chat(action) where chat.alert?.id == id:
-					return .send(.chat(.alert(.presented(action))))
-				case let .unreadPrompt(action) where chat.unreadPrompt?.id == id:
-					return .send(.chat(.unreadPrompt(.presented(action))))
-				default:
-					return .none
-				}
 			case let .removeEditor(id):
 				state.editors.remove(id: id)
 				return .none
@@ -125,8 +111,8 @@ struct RoomFeature {
 	struct State: Equatable { var conversation = ConversationFeature.State() }
 	enum Action { case conversation(ConversationFeature.Action) }
 
-	var body: some ReducerOf<Self> {
-		Scope(state: \.conversation, action: \.conversation) { ConversationFeature() }
+	var body: StreamQueuedReducer<Self> {
+		QueuedScope(state: \.conversation, action: \.conversation) { ConversationFeature() }
 	}
 }
 
@@ -136,52 +122,65 @@ struct ConversationFeature {
 	struct State: Equatable { var channel = ChannelFeature.State() }
 	enum Action { case channel(ChannelFeature.Action) }
 
-	var body: some ReducerOf<Self> {
-		Scope(state: \.channel, action: \.channel) { ChannelFeature() }
+	var body: StreamQueuedReducer<Self> {
+		QueuedScope(state: \.channel, action: \.channel) { ChannelFeature() }
 	}
 }
 
 @Reducer
 struct ChannelFeature {
+	struct ExampleToast: Equatable, Sendable {
+		let placement: ToastPlacement
+		let number: Int
+
+		var title: String { "\(placement == .top ? "Top" : "Bottom") toast \(number)" }
+	}
+
 	@ObservableState
 	struct State: Equatable {
 		var chat = ChatFeature.State()
-		@Presents var toast: QueuedNotice?
-		var activities: IdentifiedArrayOf<QueuedNotice> = []
-
-		var ownedPresentations: [OwnedPresentation] {
-			var items: [OwnedPresentation] = []
-			if let toast { items.append(.init(id: toast.id, intent: .messagePinned)) }
-			items += activities.map { .init(id: $0.id, intent: .activity($0.message)) }
-			return items
-		}
+		var toastCounts: [ToastPlacement: Int] = [:]
+		@ObservationStateIgnored @QueuedPresentation var exampleToast: ExampleToast?
+		var lastToastLifecycle: QueuedPresentationLifecycle?
+		@ObservationStateIgnored @QueuedPresentation var toast: String?
+		@ObservationStateIgnored @QueuedPresentation var activityToast: String?
 	}
 
 	enum Action {
 		case chat(ChatFeature.Action)
-		case messagePinned, queueThreeToasts
-		case toast(PresentationAction<Never>)
-		case presentationEnded(UUID)
+		case queueToast(ToastPlacement)
+		case exampleToast(QueuedPresentationAction<Never>)
+		case toast(QueuedPresentationAction<Never>)
+		case activityToast(QueuedPresentationAction<Never>)
+		case messagePinned, queueThreeToasts, visitEnded
 	}
 
-	var body: some ReducerOf<Self> {
-		Scope(state: \.chat, action: \.chat) { ChatFeature() }
-		Reduce { state, action in
+	@QueuedReducerBuilder<State, Action, StreamPresentationIntent>
+	var body: StreamQueuedReducer<Self> {
+		QueuedScope(state: \.chat, action: \.chat) { ChatFeature() }
+		StreamQueuedReducer<Self> { state, action in
 			switch action {
+			case let .queueToast(edge):
+				state.toastCounts[edge, default: 0] += 1
+				state.$exampleToast.append(ExampleToast(placement: edge, number: state.toastCounts[edge, default: 0]))
 			case .messagePinned:
-				if state.toast == nil { state.toast = QueuedNotice("Message pinned to channel") }
+				state.$toast.request("Message pinned to channel")
 			case .queueThreeToasts:
 				for message in ["Draft saved", "Attachment uploaded", "Message sent"] {
-					state.activities.append(QueuedNotice(message))
+					state.$activityToast.append(message)
 				}
-			case let .presentationEnded(id):
-				if state.toast?.id == id { state.toast = nil }
-				state.activities.remove(id: id)
-			case .chat, .toast:
+			case .visitEnded:
+				state.toastCounts.removeAll()
+				state.lastToastLifecycle = nil
+			case let .toast(.lifecycle(_, phase)):
+				state.lastToastLifecycle = phase == .ended(.offscreen) ? nil : phase
+			case .chat, .activityToast, .exampleToast, .toast:
 				break
 			}
 			return .none
 		}
-		.ifLet(\.$toast, action: \.toast) { EmptyReducer<QueuedNotice, Never>() }
+		.queuedPresentation(\.$exampleToast, action: \.exampleToast, intent: { _, toast in .exampleToast(toast) })
+		.queuedPresentation(\.$toast, action: \.toast, intent: .messagePinned)
+		.queuedPresentation(\.$activityToast, action: \.activityToast, intent: { _, message in .activity(message) })
 	}
 }

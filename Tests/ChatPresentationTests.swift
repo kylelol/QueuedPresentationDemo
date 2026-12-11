@@ -5,71 +5,89 @@ import Testing
 
 @MainActor
 struct ChatPresentationTests {
-	@Test func reconnectAlertDefinesItsButtonsAndHandlesRetryLocally() throws {
+	@Test func reconnectAlertDefinesItsButtonsAndHandlesOnlyItsGrantedRetry() throws {
 		let store = Store(initialState: ChatFeature.State()) { ChatFeature() }
 		store.send(.disconnected)
+		let first = try #require(store.$alert.entries.first?.id)
+		store.send(.disconnected)
+		#expect(store.$alert.entries.map(\.id) == [first])
+		#expect(store.alert == nil)
+		store.send(.alert(.presented(id: first, .retry)))
+		#expect(!store.connected && store.retries == 0)
+
+		store.send(.alert(.lifecycle(id: first, .granted)))
 		let alert = try #require(store.alert)
+		#expect(alert.id == first)
 		#expect(alert.title == TextState("Reconnect chat?"))
 		#expect(alert.buttons == [
 			ButtonState(action: .retry) { TextState("Retry") },
 			ButtonState(role: .cancel) { TextState("Later") }
 		])
-		store.send(.disconnected)
-		#expect(store.alert?.id == alert.id)
-		store.send(.alert(.presented(.retry)))
-		#expect(store.alert == nil)
-		#expect(store.connected)
-		#expect(store.retries == 1)
+		store.send(.alert(.presented(id: first, .retry)))
+		#expect(store.connected && store.retries == 1)
+		store.send(.alert(.lifecycle(id: first, .ended(.dismissed))))
+		#expect(store.alert == nil && store.$alert.entries.isEmpty)
 
 		store.send(.disconnected)
-		let second = try #require(store.alert)
-		store.send(.presentationEnded(alert.id))
-		#expect(store.alert?.id == second.id)
+		let second = try #require(store.$alert.entries.first?.id)
+		#expect(second != first)
+		store.send(.alert(.lifecycle(id: first, .ended(.dismissed))))
+		store.send(.alert(.presented(id: first, .retry)))
+		#expect(store.$alert.entries.map(\.id) == [second])
+		#expect(!store.connected && store.retries == 1)
 		store.send(.reconnected)
-		#expect(store.alert == nil)
-		#expect(store.retries == 1)
+		#expect(store.alert == nil && store.$alert.entries.isEmpty)
 	}
 
-	@Test func unreadOverlayRetainsIdentityAndRoutesItsActionToChat() throws {
-		let store = Store(initialState: ChatFeature.State()) {
-			ChatFeature()
-		} withDependencies: {
+	@Test func unreadOverlayTracksLatestCountAcrossWaitingAppearanceAndDeferral() throws {
+		let store = Store(initialState: ChatFeature.State()) { ChatFeature() } withDependencies: {
 			$0.uuid = .incrementing
 		}
 		store.send(.messagesReceived(3))
-		let prompt = try #require(store.unreadPrompt)
+		let first = try #require(store.$unreadPrompt.entries.first?.id)
 		store.send(.messagesReceived(2))
-		#expect(store.unreadPrompt?.id == prompt.id)
-		#expect(store.unreadPrompt?.count == 5)
-
-		store.send(.presentationEnded(prompt.id))
-		#expect(store.unreadPrompt == nil)
+		#expect(store.$unreadPrompt.entries.map(\.id) == [first])
+		#expect(store.unreadPrompt == nil && store.unreadCount == 5)
+		store.send(.unreadPrompt(.presented(id: first, .markAllRead)))
 		#expect(store.unreadCount == 5)
+
+		store.send(.unreadPrompt(.lifecycle(id: first, .granted)))
+		#expect(store.unreadPrompt == .init(id: first, count: 5))
 		store.send(.messagesReceived(1))
-		let next = try #require(store.unreadPrompt)
-		#expect(next.id != prompt.id)
-		#expect(next.count == 6)
-		store.send(.unreadPrompt(.presented(.markAllRead)))
+		#expect(store.unreadPrompt == .init(id: first, count: 6))
+		store.send(.unreadPrompt(.lifecycle(id: first, .deferred)))
 		#expect(store.unreadPrompt == nil)
+		store.send(.unreadPrompt(.lifecycle(id: first, .granted)))
+		#expect(store.unreadPrompt == .init(id: first, count: 6))
+		store.send(.unreadPrompt(.lifecycle(id: first, .ended(.dismissed))))
+		#expect(store.unreadPrompt == nil && store.unreadCount == 6)
+
+		store.send(.messagesReceived(1))
+		let next = try #require(store.$unreadPrompt.entries.first?.id)
+		store.send(.unreadPrompt(.lifecycle(id: next, .granted)))
+		store.send(.unreadPrompt(.presented(id: first, .markAllRead)))
+		#expect(store.unreadPrompt == .init(id: next, count: 7) && store.unreadCount == 7)
+		store.send(.unreadPrompt(.presented(id: next, .markAllRead)))
 		#expect(store.unreadCount == 0)
+		store.send(.unreadPrompt(.lifecycle(id: next, .ended(.dismissed))))
+		#expect(store.unreadPrompt == nil && store.$unreadPrompt.entries.isEmpty)
 	}
 
-	@Test func syncCallbackSetsAToastAndTerminalCleanupTargetsOnlyThatDestination() throws {
-		let store = Store(initialState: ChatFeature.State()) {
-			ChatFeature()
-		} withDependencies: {
+	@Test func syncCallbackRequestsOneToastAndKeepsDestinationNilUntilGranted() throws {
+		let store = Store(initialState: ChatFeature.State()) { ChatFeature() } withDependencies: {
 			$0.uuid = .incrementing
 		}
 		store.send(.disconnected)
-		let alert = try #require(store.alert)
+		let alertID = try #require(store.$alert.entries.first?.id)
 		store.send(.syncCompleted)
-		let toast = try #require(store.toast)
-		#expect(toast.message == "Chat is up to date")
+		let toast = try #require(store.$toast.entries.first)
+		#expect(store.toast == nil)
+		#expect(toast.request.message == "Chat is up to date")
 		store.send(.syncCompleted)
 		#expect(store.syncCount == 2)
-		#expect(store.toast?.id == toast.id)
-		store.send(.presentationEnded(toast.id))
-		#expect(store.toast == nil)
-		#expect(store.alert?.id == alert.id)
+		#expect(store.$toast.entries.map(\.id) == [toast.id])
+		store.send(.toast(.lifecycle(id: toast.id, .ended(.withdrawn))))
+		#expect(store.$toast.entries.isEmpty && store.toast == nil)
+		#expect(store.$alert.entries.map(\.id) == [alertID] && store.alert == nil)
 	}
 }

@@ -32,7 +32,8 @@ struct StreamPresentationTests {
 		try await eventually { stream.queue.pending.map(\.intent) == [.chatSynced] }
 		let toast = try #require(stream.queue.pending.first)
 		#expect(stream.room.conversation.channel.chat.syncCount == 1)
-		#expect(stream.room.conversation.channel.chat.toast?.id == toast.id)
+		#expect(stream.room.conversation.channel.chat.toast == nil)
+		#expect(stream.room.conversation.channel.chat.$toast.entries.first?.id == toast.id)
 		#expect(toast.source.fileID.hasSuffix("/ChatFeature.swift"))
 		#expect(stream.queue.events.allSatisfy { $0.modifierSite == nil })
 
@@ -45,6 +46,8 @@ struct StreamPresentationTests {
 		await clock.advance(by: .seconds(10))
 		stream.reportVisiblePresenters()
 		#expect(stream.queue.activeToasts[.top] == toast)
+		#expect(stream.room.conversation.channel.chat.toast?.message == "Chat is up to date")
+		#expect(stream.room.conversation.channel.chat.$toast.entries.first?.id == toast.id)
 		stream.send(.queue(.toastAppeared(toast.id)))
 		await clock.advance()
 		await clock.advance(by: .seconds(3))
@@ -52,6 +55,39 @@ struct StreamPresentationTests {
 		#expect(stream.queue.activeToasts[.top] == toast)
 		await clock.advance(by: .seconds(1))
 		try await eventually { stream.queue.activeToasts.isEmpty }
+	}
+
+	@Test func losingAnUnshownToastGrantRestoresItsRequestUntilRemountOrExpiry() async throws {
+		let clock = TestClock()
+		let stream = makeStore(clock: clock)
+		let channel = stream.scope(state: \.room.conversation.channel, action: \.room.conversation.channel)
+		channel.send(.messagePinned)
+		let entry = try #require(channel.$toast.entries.first)
+		#expect(channel.toast == nil)
+		stream.reportVisiblePresenters()
+		#expect(channel.toast == entry.request)
+		stream.send(.queue(.presentersChanged([])))
+		#expect(channel.$toast.entries == [entry] && channel.toast == nil)
+		stream.reportVisiblePresenters()
+		#expect(channel.toast == entry.request)
+		stream.send(.queue(.presentersChanged([])))
+		await clock.advance(by: StreamPresentationQueue.pendingLifetime)
+		try await eventually { channel.$toast.entries.isEmpty }
+		stream.send(.queue(.presentersChanged([entry.id])))
+		#expect(channel.toast == nil && stream.queue.activeToasts.isEmpty)
+	}
+
+	@Test func anUnownedCommandCannotConsumeAChildsPresentationID() throws {
+		let stream = makeStore()
+		stream.send(.queue(.command(.request(.reconnectChat))))
+		let unmounted = try #require(stream.queue.pending.first?.id)
+		stream.send(.chat(.disconnected))
+		let owned = try #require(stream.room.conversation.channel.chat.$alert.entries.first?.id)
+		#expect(unmounted != owned && stream.room.conversation.channel.chat.alert == nil)
+		stream.reportVisiblePresenters()
+		#expect(stream.queue.activeModal?.id == owned && stream.room.conversation.channel.chat.alert?.id == owned)
+		stream.send(.queue(.finished(owned)))
+		#expect(stream.room.conversation.channel.chat.$alert.entries.isEmpty && stream.queue.pending.map(\.id) == [unmounted])
 	}
 
 	@Test func reconnectWithdrawsWaitingAlertAndLateCallbacksCannotReleaseNewGrant() throws {
@@ -62,26 +98,30 @@ struct StreamPresentationTests {
 		stream.send(.chat(.disconnected))
 		stream.reportVisiblePresenters()
 		stream.send(.chat(.disconnected))
-		let owned = try #require(stream.room.conversation.channel.chat.alert)
+		let owned = try #require(stream.room.conversation.channel.chat.$alert.entries.first)
+		#expect(stream.room.conversation.channel.chat.alert == nil)
 		#expect(stream.queue.pending.map(\.id) == [owned.id])
 		#expect(stream.queue.activeModal == sheet)
 		stream.send(.chat(.reconnected))
-		#expect(stream.room.conversation.channel.chat.alert == nil)
+		#expect(stream.room.conversation.channel.chat.alert == nil && stream.room.conversation.channel.chat.$alert.entries.isEmpty)
 		#expect(stream.queue.pending.isEmpty)
 		stream.send(.queue(.finished(sheet.id)))
 		stream.send(.chat(.disconnected))
 		stream.reportVisiblePresenters()
 		let alert = try #require(stream.queue.activeModal)
+		#expect(stream.room.conversation.channel.chat.alert?.id == alert.id)
 		stream.send(.queue(.modalPresenterMounted(alert.id)))
 		stream.send(.queue(.dismissModal(alert.id)))
 		stream.send(.queue(.alertButtonTapped(alert.id, .chat(.retry))))
 		stream.send(.queue(.alertButtonTapped(alert.id, .chat(.retry))))
 		#expect(stream.room.conversation.channel.chat.retries == 1)
+		#expect(stream.room.conversation.channel.chat.alert?.id == alert.id)
 		#expect(stream.queue.interactionCount == 1)
 		stream.send(.player(.openDetails))
 		stream.reportVisiblePresenters()
 		stream.send(.queue(.finished(alert.id)))
 		let next = try #require(stream.queue.activeModal)
+		#expect(stream.room.conversation.channel.chat.$alert.entries.isEmpty)
 		stream.send(.queue(.finished(alert.id)))
 		stream.send(.queue(.alertButtonTapped(alert.id, .chat(.retry))))
 		#expect(stream.queue.activeModal == next && next.intent == .playerDetails)
@@ -95,15 +135,16 @@ struct StreamPresentationTests {
 		stream.reportVisiblePresenters()
 		stream.send(.chat(.disconnected))
 		stream.reportVisiblePresenters()
-		let expired = try #require(stream.room.conversation.channel.chat.alert?.id)
-		await clock.advance(by: PresentationQueueFeature.pendingLifetime)
-		try await eventually { stream.room.conversation.channel.chat.alert == nil && stream.queue.pending.isEmpty }
+		let expired = try #require(stream.room.conversation.channel.chat.$alert.entries.first?.id)
+		await clock.advance(by: StreamPresentationQueue.pendingLifetime)
+		try await eventually { stream.room.conversation.channel.chat.$alert.entries.isEmpty && stream.queue.pending.isEmpty }
 		stream.send(.chat(.disconnected))
 		stream.reportVisiblePresenters()
-		let next = try #require(stream.room.conversation.channel.chat.alert?.id)
+		let next = try #require(stream.room.conversation.channel.chat.$alert.entries.first?.id)
 		#expect(next != expired && stream.queue.pending.map(\.id) == [next])
 		stream.send(.queue(.finished(expired)))
-		#expect(stream.room.conversation.channel.chat.alert?.id == next)
+		#expect(stream.room.conversation.channel.chat.$alert.entries.first?.id == next)
+		#expect(stream.room.conversation.channel.chat.alert == nil)
 	}
 
 	@Test func replacementAlertWaitsForOldNativeDismissalAndSurvivesItsLateCallbacks() throws {
@@ -115,8 +156,8 @@ struct StreamPresentationTests {
 		stream.send(.chat(.reconnected))
 		stream.send(.chat(.disconnected))
 		stream.reportVisiblePresenters()
-		let next = try #require(stream.room.conversation.channel.chat.alert?.id)
-		#expect(next != first)
+		let next = try #require(stream.room.conversation.channel.chat.$alert.entries.first?.id)
+		#expect(next != first && stream.room.conversation.channel.chat.alert == nil)
 		#expect(stream.queue.dismissingModalID == first && stream.queue.pending.map(\.id) == [next])
 		stream.send(.queue(.alertButtonTapped(first, .chat(.retry))))
 		stream.send(.queue(.finished(first)))
@@ -134,10 +175,12 @@ struct StreamPresentationTests {
 		stream.send(.chat(.messagesReceived(2)))
 		let prompt = try #require(stream.queue.pending.first)
 		#expect(stream.queue.pending == [prompt] && prompt.kind == .overlayAlert)
+		#expect(stream.room.conversation.channel.chat.unreadPrompt == nil)
 		stream.send(.queue(.alertButtonTapped(prompt.id, .unreadPrompt(.markAllRead))))
 		#expect(stream.room.conversation.channel.chat.unreadCount == 5)
 		stream.send(.queue(.finished(sheet.id)))
 		#expect(stream.queue.activeModal == prompt)
+		#expect(stream.room.conversation.channel.chat.unreadPrompt?.count == 5)
 		stream.send(.queue(.alertButtonTapped(prompt.id, .chat(.retry))))
 		#expect(stream.queue.activeModal == prompt && stream.room.conversation.channel.chat.retries == 0)
 		stream.send(.channel(.messagePinned))
@@ -173,7 +216,8 @@ struct StreamPresentationTests {
 		try await eventually { stream.queue.pending.count == 4 }
 		let owner = try #require(stream.unmountedDemoEditorID)
 		let sheet = try #require(stream.queue.pending.first)
-		#expect(sheet.id == stream.editors[id: owner]?.draft?.id)
+		#expect(sheet.id == stream.editors[id: owner]?.$draft.entries.first?.id)
+		#expect(stream.editors[id: owner]?.draft == nil)
 		#expect(!stream.showsDemoEditor && stream.queue.availablePresenterIDs.isEmpty)
 		#expect(stream.queue.activeModal == nil && stream.queue.activeToasts.isEmpty)
 		let toasts = Array(stream.queue.pending.dropFirst())
@@ -187,6 +231,7 @@ struct StreamPresentationTests {
 		#expect(stream.queue.activeModal == nil && stream.queue.pending.first == sheet)
 		stream.send(.queue(.finished(toasts[0].id)))
 		#expect(stream.queue.activeModal == sheet && stream.queue.pending == [toasts[1], toasts[2]])
+		#expect(stream.editors[id: owner]?.draft?.id == sheet.id)
 		stream.send(.queue(.finished(sheet.id)))
 		#expect(stream.queue.activeToasts[.bottom] == toasts[1] && stream.queue.pending == [toasts[2]])
 	}
@@ -198,10 +243,10 @@ struct StreamPresentationTests {
 		let owner = try #require(stream.unmountedDemoEditorID)
 		let sheet = try #require(stream.queue.pending.first)
 		stream.reportVisiblePresenters()
-		stream.send(.editors(.element(id: owner, action: .draft(.dismiss))))
-		#expect(stream.editors[id: owner]?.draft == nil)
+		stream.send(.editors(.element(id: owner, action: .cancelRequest(sheet.id))))
+		#expect(stream.editors[id: owner]?.$draft.entries.isEmpty == true)
 		#expect(stream.queue.events.contains(.init(request: sheet, phase: .withdrawn)))
-		let toasts = stream.room.conversation.channel.activities.ids
+		let toasts = stream.room.conversation.channel.$activityToast.entries.map(\.id)
 		stream.send(.queue(.presentersChanged(Set(toasts).union([sheet.id]))))
 		for id in toasts { stream.send(.queue(.finished(id))) }
 		#expect(stream.queue.activeModal == nil && stream.queue.pending.isEmpty)
@@ -225,18 +270,19 @@ struct StreamPresentationTests {
 		await stream.receive(\.room.conversation.channel.queueThreeToasts)
 		let owner = try #require(stream.state.unmountedDemoEditorID)
 		let sheet = try #require(stream.state.queue.pending.first)
-		try #require(sheet.id == stream.state.editors[id: owner]?.draft?.id)
+		try #require(sheet.id == stream.state.editors[id: owner]?.$draft.entries.first?.id)
+		#expect(stream.state.editors[id: owner]?.draft == nil)
 		let visible = stream.state.simulatedPresenterIDs
 		await stream.send(.queue(.presentersChanged(visible)))
-		for toast in stream.state.room.conversation.channel.activities {
+		for toast in stream.state.room.conversation.channel.$activityToast.entries {
 			#expect(stream.state.queue.activeToasts[.bottom]?.id == toast.id)
 			await stream.send(.queue(.finished(toast.id)))
 		}
 		#expect(stream.state.queue.activeModal == nil && stream.state.queue.pending == [sheet])
-		await clock.advance(by: PresentationQueueFeature.pendingLifetime)
+		await clock.advance(by: StreamPresentationQueue.pendingLifetime)
 		await stream.receive(\.queue.expired, sheet.id)
-		await stream.receive(\.editors[id: owner].presentationEnded, sheet.id)
-		#expect(stream.state.editors[id: owner]?.draft == nil)
+		await stream.receive(\.editors[id: owner].draft, .lifecycle(id: sheet.id, .ended(.expired)))
+		#expect(stream.state.editors[id: owner]?.$draft.entries.isEmpty == true)
 		await stream.send(.queue(.presentersChanged([sheet.id])))
 		#expect(stream.state.queue.pending.isEmpty && stream.state.queue.activeModal == nil)
 		#expect(stream.state.queue.invalidatedIDs == [sheet.id])
@@ -249,6 +295,27 @@ struct StreamPresentationTests {
 		stream.reportVisiblePresenters()
 		#expect(stream.queue.activeModal?.intent == .reconnectChat)
 		#expect(stream.queue.pending.map(\.intent) == [.playerDetails])
+		#expect(stream.player.details == nil && stream.room.conversation.channel.chat.alert != nil)
+	}
+
+	@Test func manualToastsTakeIndependentNumberedTurnsOnEachEdge() throws {
+		let stream = makeStore()
+		for edge in [ToastPlacement.top, .top, .bottom, .bottom] {
+			stream.send(.channel(.queueToast(edge)))
+			stream.reportVisiblePresenters()
+		}
+		let firstTop = try #require(stream.queue.activeToasts[.top])
+		let firstBottom = try #require(stream.queue.activeToasts[.bottom])
+		#expect(firstTop.intent.title == "Top toast 1")
+		#expect(firstBottom.intent.title == "Bottom toast 1")
+		#expect(stream.queue.pending.map(\.intent.title) == ["Top toast 2", "Bottom toast 2"])
+
+		stream.send(.queue(.finished(firstBottom.id)))
+		#expect(stream.queue.activeToasts[.bottom]?.intent.title == "Bottom toast 2")
+		#expect(stream.queue.activeToasts[.top]?.id == firstTop.id)
+		stream.send(.queue(.finished(firstTop.id)))
+		#expect(stream.queue.activeToasts[.top]?.intent.title == "Top toast 2")
+		#expect(stream.queue.pending.isEmpty)
 	}
 
 	@Test func duplicateActivityBatchesKeepEveryMessageAndGrantOnePerEdge() throws {
@@ -264,6 +331,10 @@ struct StreamPresentationTests {
 		for message in messages + messages {
 			let active = try #require(stream.queue.activeToasts[.bottom])
 			#expect(active.intent == .activity(message))
+			let channel = stream.room.conversation.channel
+			#expect(channel.activityToast == message)
+			#expect(channel.$activityToast.entries.first { $0.destination != nil }?.id == active.id)
+			#expect(channel.$activityToast.entries.compactMap(\.destination) == [message])
 			#expect(stream.queue.activeToasts[.top]?.intent == .chatSynced)
 			stream.send(.queue(.finished(active.id)))
 		}
@@ -272,12 +343,26 @@ struct StreamPresentationTests {
 
 	@Test func urgentPlayerEventCancelsBothVisibleTimersAndKeepsWaitingToasts() async throws {
 		let clock = TestClock()
-		let stream = makeStore(clock: clock)
+		let timeouts = LockIsolated<[UUID]>([])
+		let stream = Store(initialState: StreamFeature.State()) {
+			Reduce<StreamFeature.State, StreamFeature.Action> { _, action in
+				if case let .queue(.toastTimedOut(id)) = action {
+					timeouts.withValue { $0.append(id) }
+				}
+				return .none
+			}
+			StreamFeature()
+		} withDependencies: {
+			$0.uuid = .incrementing
+			$0.continuousClock = clock
+			$0.presentationClock = AnyClock(clock)
+		}
 		stream.send(.chat(.syncCompleted))
 		stream.reportVisiblePresenters()
 		stream.send(.channel(.messagePinned))
 		stream.reportVisiblePresenters()
 		for toast in stream.queue.activeToasts.values { stream.send(.queue(.toastAppeared(toast.id))) }
+		await clock.advance()
 		stream.send(.channel(.queueThreeToasts))
 		stream.reportVisiblePresenters()
 		stream.send(.player(.attentionRequired))
@@ -288,6 +373,7 @@ struct StreamPresentationTests {
 		#expect(stream.queue.events.filter { $0.phase == .cancelled }.count == 2)
 		#expect(stream.room.conversation.channel.chat.toast == nil && stream.room.conversation.channel.toast == nil)
 		await clock.advance(by: .seconds(5))
+		#expect(timeouts.value.isEmpty)
 		#expect(stream.queue.activeModal == sheet && stream.queue.pending.count == 3)
 		stream.send(.queue(.finished(sheet.id)))
 		#expect(stream.queue.activeToasts[.bottom]?.intent == .activity("Draft saved"))
@@ -324,10 +410,12 @@ struct StreamPresentationTests {
 		stream.send(.player(.openDetails))
 		stream.reportVisiblePresenters()
 		let pending = try #require(stream.queue.pending.first)
+		#expect(stream.player.details == nil && stream.player.$details.entries.first?.id == pending.id)
 		stream.send(.player(.attentionRequired))
 		stream.reportVisiblePresenters()
 		#expect(stream.queue.activeModal?.id == pending.id)
 		#expect(stream.queue.activeModal?.intent == .playerNeedsAttention)
+		#expect(stream.player.details?.needsAttention == true)
 		stream.send(.player(.openDetails))
 		stream.reportVisiblePresenters()
 		#expect(stream.queue.activeToasts.isEmpty && stream.queue.pending.isEmpty)
@@ -344,10 +432,11 @@ struct StreamPresentationTests {
 		#expect(stream.queue.pending.map(\.intent) == [.edit(b)])
 		let first = try #require(stream.queue.activeModal)
 		#expect(first.intent == .edit(a))
-		#expect(stream.editors[id: b.id]?.draft?.id == stream.queue.pending.first?.id)
+		#expect(stream.editors[id: b.id]?.$draft.entries.first?.id == stream.queue.pending.first?.id)
+		#expect(stream.editors[id: b.id]?.draft == nil && stream.editors[id: a.id]?.draft?.id == first.id)
 		stream.send(.queue(.modalPresenterMounted(first.id)))
-		stream.send(.editors(.element(id: a.id, action: .draft(.presented(.textChanged(first.id, "Alpha"))))))
-		stream.send(.editors(.element(id: a.id, action: .draft(.presented(.saveTapped(first.id))))))
+		stream.send(.editors(.element(id: a.id, action: .draft(.presented(id: first.id, .textChanged("Alpha"))))))
+		stream.send(.editors(.element(id: a.id, action: .draft(.presented(id: first.id, .saveTapped)))))
 		try await eventually { stream.queue.dismissingModalID == first.id }
 		await clock.advance(by: .milliseconds(100))
 		let saved = StreamPresentationIntent.activity("Editor A saved")
@@ -359,11 +448,11 @@ struct StreamPresentationTests {
 		#expect(second.intent == .edit(b))
 		try await eventually { stream.editors[id: b.id]?.draft?.id == second.id }
 		stream.send(.queue(.finished(first.id)))
-		stream.send(.editors(.element(id: b.id, action: .draft(.presented(.saveTapped(first.id))))))
+		stream.send(.editors(.element(id: b.id, action: .draft(.presented(id: first.id, .saveTapped)))))
 		#expect(stream.queue.activeModal == second && stream.queue.modalDismissal == nil)
 		stream.send(.queue(.modalPresenterMounted(second.id)))
-		stream.send(.editors(.element(id: b.id, action: .draft(.presented(.textChanged(second.id, "Discard"))))))
-		stream.send(.editors(.element(id: b.id, action: .draft(.presented(.cancelTapped(second.id))))))
+		stream.send(.editors(.element(id: b.id, action: .draft(.presented(id: second.id, .textChanged("Discard"))))))
+		stream.send(.editors(.element(id: b.id, action: .draft(.presented(id: second.id, .cancelTapped)))))
 		#expect(stream.queue.activeToasts.isEmpty)
 		stream.send(.queue(.finished(second.id)))
 		#expect(stream.editors[id: b.id]?.savedText == "")

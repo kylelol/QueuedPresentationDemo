@@ -6,7 +6,7 @@ import Testing
 struct PresentationSourceTests {
 	@Test func singleAndBatchCaptureTheCallingLineWithoutAView() throws {
 		let clock = TestClock()
-		let queue = Store(initialState: PresentationQueueFeature.State()) { PresentationQueueFeature() } withDependencies: {
+		let queue = Store(initialState: StreamPresentationQueue.State()) { StreamPresentationQueue() } withDependencies: {
 			$0.continuousClock = clock
 			$0.presentationClock = AnyClock(clock)
 			$0.uuid = .incrementing
