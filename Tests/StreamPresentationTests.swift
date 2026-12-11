@@ -16,6 +16,16 @@ struct StreamPresentationTests {
 		}
 	}
 
+	private func timedTestStore(clock: TestClock<Duration>) -> TestStoreOf<StreamFeature> {
+		let store = TestStore(initialState: StreamFeature.State()) { StreamFeature() } withDependencies: {
+			$0.uuid = .incrementing
+			$0.continuousClock = clock
+			$0.presentationClock = AnyClock(clock)
+		}
+		store.exhaustivity = .off
+		return store
+	}
+
 	@Test func effectFromDeepChildStaysPendingUntilItsPresenterReports() async throws {
 		let clock = TestClock()
 		let (events, completion) = AsyncStream<Void>.makeStream()
@@ -59,22 +69,29 @@ struct StreamPresentationTests {
 
 	@Test func losingAnUnshownToastGrantRestoresItsRequestUntilRemountOrExpiry() async throws {
 		let clock = TestClock()
-		let stream = makeStore(clock: clock)
-		let channel = stream.scope(state: \.room.conversation.channel, action: \.room.conversation.channel)
-		channel.send(.messagePinned)
+		let stream = timedTestStore(clock: clock)
+		var channel: ChannelFeature.State { stream.state.room.conversation.channel }
+		await stream.send(.channel(.messagePinned))
 		let entry = try #require(channel.$toast.entries.first)
 		#expect(channel.toast == nil)
-		stream.reportVisiblePresenters()
+		await stream.send(.queue(.presentersChanged([entry.id])))
+		await stream.receive(\.room.conversation.channel.toast, .lifecycle(id: entry.id, .granted))
 		#expect(channel.toast == entry.request)
-		stream.send(.queue(.presentersChanged([])))
+		await stream.send(.queue(.presentersChanged([])))
+		await stream.receive(\.room.conversation.channel.toast, .lifecycle(id: entry.id, .deferred))
 		#expect(channel.$toast.entries == [entry] && channel.toast == nil)
-		stream.reportVisiblePresenters()
+		await stream.send(.queue(.presentersChanged([entry.id])))
+		await stream.receive(\.room.conversation.channel.toast, .lifecycle(id: entry.id, .granted))
 		#expect(channel.toast == entry.request)
-		stream.send(.queue(.presentersChanged([])))
+		await stream.send(.queue(.presentersChanged([])))
+		await stream.receive(\.room.conversation.channel.toast, .lifecycle(id: entry.id, .deferred))
 		await clock.advance(by: StreamPresentationQueue.pendingLifetime)
-		try await eventually { channel.$toast.entries.isEmpty }
-		stream.send(.queue(.presentersChanged([entry.id])))
-		#expect(channel.toast == nil && stream.queue.activeToasts.isEmpty)
+		await stream.receive(\.queue.expired, entry.id)
+		await stream.receive(\.room.conversation.channel.toast, .lifecycle(id: entry.id, .ended(.expired)))
+		#expect(channel.$toast.entries.isEmpty)
+		await stream.send(.queue(.presentersChanged([entry.id])))
+		#expect(channel.toast == nil && stream.state.queue.activeToasts.isEmpty)
+		await stream.finish()
 	}
 
 	@Test func anUnownedCommandCannotConsumeAChildsPresentationID() throws {
@@ -130,21 +147,25 @@ struct StreamPresentationTests {
 
 	@Test func expiringAPendingChildDestinationAllowsTheNextDisconnectToRequestAgain() async throws {
 		let clock = TestClock()
-		let stream = makeStore(clock: clock)
-		stream.send(.player(.openDetails))
-		stream.reportVisiblePresenters()
-		stream.send(.chat(.disconnected))
-		stream.reportVisiblePresenters()
-		let expired = try #require(stream.room.conversation.channel.chat.$alert.entries.first?.id)
+		let stream = timedTestStore(clock: clock)
+		await stream.send(.player(.openDetails))
+		await stream.send(.queue(.presentersChanged(stream.state.simulatedPresenterIDs)))
+		await stream.send(.chat(.disconnected))
+		await stream.send(.queue(.presentersChanged(stream.state.simulatedPresenterIDs)))
+		let expired = try #require(stream.state.room.conversation.channel.chat.$alert.entries.first?.id)
 		await clock.advance(by: StreamPresentationQueue.pendingLifetime)
-		try await eventually { stream.room.conversation.channel.chat.$alert.entries.isEmpty && stream.queue.pending.isEmpty }
-		stream.send(.chat(.disconnected))
-		stream.reportVisiblePresenters()
-		let next = try #require(stream.room.conversation.channel.chat.$alert.entries.first?.id)
-		#expect(next != expired && stream.queue.pending.map(\.id) == [next])
-		stream.send(.queue(.finished(expired)))
-		#expect(stream.room.conversation.channel.chat.$alert.entries.first?.id == next)
-		#expect(stream.room.conversation.channel.chat.alert == nil)
+		await stream.receive(\.queue.expired, expired)
+		await stream.receive(\.room.conversation.channel.chat.alert, .lifecycle(id: expired, .ended(.expired)))
+		#expect(stream.state.room.conversation.channel.chat.$alert.entries.isEmpty && stream.state.queue.pending.isEmpty)
+		await stream.send(.chat(.disconnected))
+		await stream.send(.queue(.presentersChanged(stream.state.simulatedPresenterIDs)))
+		let next = try #require(stream.state.room.conversation.channel.chat.$alert.entries.first?.id)
+		#expect(next != expired && stream.state.queue.pending.map(\.id) == [next])
+		await stream.send(.queue(.finished(expired)))
+		#expect(stream.state.room.conversation.channel.chat.$alert.entries.first?.id == next)
+		#expect(stream.state.room.conversation.channel.chat.alert == nil)
+		await stream.send(.chat(.reconnected))
+		await stream.finish()
 	}
 
 	@Test func replacementAlertWaitsForOldNativeDismissalAndSurvivesItsLateCallbacks() throws {
@@ -260,12 +281,7 @@ struct StreamPresentationTests {
 
 	@Test func absentEditorExpiresWhileAvailableToastsDrainAndALateReportCannotResurrectIt() async throws {
 		let clock = TestClock()
-		let stream = TestStore(initialState: StreamFeature.State()) { StreamFeature() } withDependencies: {
-			$0.uuid = .incrementing
-			$0.continuousClock = clock
-			$0.presentationClock = AnyClock(clock)
-		}
-		stream.exhaustivity = .off
+		let stream = timedTestStore(clock: clock)
 		await stream.send(.demo(.unmountedChild))
 		await stream.receive(\.room.conversation.channel.queueThreeToasts)
 		let owner = try #require(stream.state.unmountedDemoEditorID)

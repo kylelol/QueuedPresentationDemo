@@ -32,6 +32,7 @@ struct NoticeScreenFeature {
 	@Dependency(\.uuid) var uuid
 
 	var body: some ReducerOf<Self> {
+		Scope(state: \.queue, action: \.queue) { Queue() }
 		Scope(state: \.workspace, action: \.workspace) { NoticeWorkspaceFeature() }
 			.transformDependency(\.notices) { $0 = currentVisit.value?.client ?? .liveValue }
 		Reduce { state, action in
@@ -53,10 +54,7 @@ struct NoticeScreenFeature {
 				currentVisit.setValue(nil)
 				state.visitID = nil
 				state.queue.visibility = .awaitingDismissal
-				return Queue()._reduce(into: &state.queue, action: .endVisit).map(Action.queue)
-
-			case .workspace:
-				return .none
+				return .send(.queue(.endVisit))
 
 			case let .received(visit, command):
 				guard state.visitID == visit else { return .none }
@@ -69,12 +67,11 @@ struct NoticeScreenFeature {
 					if case .downloadFailed = notice {
 						state.history.append(Activity(id: uuid(), message: notice.title))
 					}
-					return schedule(in: &state) { Queue().submit(notice, id: id, source: site, in: &$0) }
+					return .send(.queue(.submit(id: id, intent: notice, source: site)))
 				case let .withdraw(id):
-					return schedule(in: &state) { Queue().withdraw([id], in: &$0) }
+					return .send(.queue(.withdraw(id: id)))
 				case .clearOffline:
-					guard let id = state.queue.outstanding(.offline)?.id else { return .none }
-					return schedule(in: &state) { Queue().withdraw([id], in: &$0) }
+					return .send(.queue(.command(.withdraw(.offline))))
 				}
 
 			case let .retry(id):
@@ -83,24 +80,15 @@ struct NoticeScreenFeature {
 				else { return .none }
 				state.history.append(Activity(id: uuid(), message: "Retried \(file)"))
 				currentVisit.value?.resolve(id, with: .retryTapped)
-				return schedule(in: &state) { Queue()._reduce(into: &$0, action: .finished(id)) }
+				return .send(.queue(.finished(id)))
 
-			case let .queue(action):
-				guard state.visitID != nil else { return .none }
-				return schedule(in: &state) { Queue()._reduce(into: &$0, action: action) }
+			case let .queue(.delegate(.requestEnded(id, reason))):
+				currentVisit.value?.resolve(id, with: .ended(reason))
+				return .none
+
+			case .workspace, .queue:
+				return .none
 			}
 		}
-	}
-
-	/// Timeouts, expiry and dismissal all end the specific request that was waiting for a reply.
-	private func schedule(in state: inout State, _ update: (inout Queue.State) -> Effect<Queue.Action>) -> Effect<Action> {
-		let previousCount = state.queue.events.count
-		let effect = update(&state.queue)
-		for event in state.queue.events.dropFirst(previousCount) {
-			if case let .ended(reason) = event.phase.lifecycle {
-				currentVisit.value?.resolve(event.request.id, with: .ended(reason))
-			}
-		}
-		return effect.map(Action.queue)
 	}
 }

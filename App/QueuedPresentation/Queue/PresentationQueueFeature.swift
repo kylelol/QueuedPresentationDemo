@@ -104,6 +104,8 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 		}
 
 		var pending: [Request] = []
+		// Requests submitted by ID receive one terminal delegate, including when a visit closes.
+		fileprivate var completionIDs: Set<UUID> = []
 		// This visit’s event history is also its ledger of consumed attempt IDs.
 		var events: [Event] = []
 		var interactionCount: Int { events.count { $0.phase == .interacted } }
@@ -216,6 +218,10 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 
 	enum Action: Equatable {
 		case command(PresentationCommand<Intent>)
+		/// Distinct IDs get independent turns and terminal delegates. A replay within the visit is ignored.
+		case submit(id: UUID, intent: Intent, source: PresentationSource)
+		case withdraw(id: UUID)
+		case delegate(Delegate)
 		case resumeAdmissions, endVisit
 		case presentersChanged(Set<UUID>)
 		case toastAppeared(UUID), toastTimedOut(UUID)
@@ -226,7 +232,10 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 		case alertButtonTapped(UUID, Intent.Response)
 		case finished(UUID)
 		case expired(UUID)
+	}
 
+	enum Delegate: Equatable {
+		case requestEnded(id: UUID, reason: QueuedPresentationLifecycle.EndReason)
 	}
 
 	static var toastDuration: Duration { .seconds(4) }
@@ -247,15 +256,21 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 
 	var body: some ReducerOf<Self> {
 		Reduce { state, action in
-			guard state.visibility != .offscreen else { return .none }
+			guard state.visibility != .offscreen else {
+				if case let .submit(id, _, _) = action {
+					return .send(.delegate(.requestEnded(id: id, reason: .offscreen)))
+				}
+				return .none
+			}
 			switch action {
 			case .endVisit:
 				guard state.visibility == .awaitingDismissal, state.mountedModalID == nil else { return .none }
 				let queueID = state.queueID
 				let expiryTimers = state.deadlines.keys.map { Effect<Action>.cancel(id: ExpiryID(queueID: queueID, attemptID: $0)) }
 				let displayTimers = state.displayedToasts.map { Effect<Action>.cancel(id: DisplayID(queueID: queueID, attemptID: $0)) }
+				let completions = state.completionIDs.map { Effect<Action>.send(.delegate(.requestEnded(id: $0, reason: .offscreen))) }
 				state = State(queueID: queueID, visibility: .offscreen)
-				return .merge(expiryTimers + displayTimers)
+				return .merge(expiryTimers + displayTimers + completions)
 
 			case .resumeAdmissions:
 				return schedule(in: &state)
@@ -275,6 +290,15 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 			case let .command(.withdraw(intent)):
 				guard let request = state.outstanding(intent) else { return .none }
 				return withdraw([request.id], in: &state)
+
+			case let .submit(id, intent, source):
+				return enqueue(Request(id: id, intent: intent, source: source), in: &state, reportEnd: true)
+
+			case let .withdraw(id):
+				return withdraw([id], in: &state)
+
+			case .delegate:
+				return .none
 
 			case let .toastAppeared(id):
 				guard let request = state.activeToasts.values.first(where: { $0.id == id }),
@@ -393,10 +417,11 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 		return events.isEmpty ? .none : schedule(recording: events, in: &state)
 	}
 
-	func enqueue(_ request: Request, in state: inout State, recording earlier: [Event] = []) -> Effect<Action> {
+	func enqueue(_ request: Request, in state: inout State, recording earlier: [Event] = [], reportEnd: Bool = false) -> Effect<Action> {
 		guard !state.events.contains(where: { $0.request.id == request.id }) else {
 			return earlier.isEmpty ? .none : schedule(recording: earlier, in: &state)
 		}
+		if reportEnd { state.completionIDs.insert(request.id) }
 		state.pending.append(request)
 		let deadline = clock.now.advanced(by: Self.pendingLifetime)
 		if request.intent.expiresWhilePending { state.deadlines[request.id] = deadline }
@@ -465,10 +490,13 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 		let queueID = state.queueID
 		var effects: [Effect<Action>] = []
 		for event in events {
-			switch event.phase {
-			case .finished, .timedOut, .presenterRemoved, .cancelled, .withdrawn, .expired:
+			switch event.phase.lifecycle {
+			case let .ended(reason):
 				state.deadlines[event.request.id] = nil
 				effects.append(.cancel(id: ExpiryID(queueID: queueID, attemptID: event.request.id)))
+				if state.completionIDs.remove(event.request.id) != nil {
+					effects.append(.send(.delegate(.requestEnded(id: event.request.id, reason: reason))))
+				}
 			case .deferred:
 				if let deadline = state.deadlines[event.request.id], state.pending.contains(where: { $0.id == event.request.id }) {
 					effects.append(expiryEffect(for: event.request.id, deadline: deadline, queueID: queueID))

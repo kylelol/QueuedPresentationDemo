@@ -22,7 +22,13 @@ if await notices.request(.downloadFailed(file: file)) == .retryTapped {
 }
 ```
 
-The client gives each call a fresh ID internally. The screen receives the request and submits it to the shared queue. Once the queue grants the bottom slot, the screen’s toast displays the filename. Tapping Retry completes that specific call. Its row receives its own `.retryTapped` action, even when another request has identical content. For a one-way notice, the Library reducer can simply call `notices.post(.urgentUpdate)`.
+The client gives each call a fresh ID internally. The screen composes the queue like any other TCA child.
+
+```swift
+Scope(state: \.queue, action: \.queue) { Queue() }
+```
+
+When the request arrives, the screen sends `.queue(.submit(id: id, intent: notice, source: site))`. Once the queue grants the bottom slot, the toast displays the filename. Retry resumes that specific call and the row receives its own `.retryTapped` action. When the queue finishes an identified request, it sends `.delegate(.requestEnded(id:reason:))`. A dismissal or timeout therefore also resumes the waiting row, even when another request has identical content. For a one-way notice, the Library reducer can simply call `notices.post(.urgentUpdate)`.
 
 | Responsibility | Source |
 | --- | --- |

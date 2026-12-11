@@ -17,6 +17,46 @@ struct PresentationQueueTests {
 		case queue(Queue.Action)
 	}
 
+	@Test func identicalIntentsCompleteIndependentlyByID() async {
+		let clock = TestClock()
+		let store = TestStore(initialState: Queue.State()) { Queue() } withDependencies: {
+			$0.presentationClock = AnyClock(clock)
+		}
+		store.exhaustivity = .off
+		let first = UUID(), second = UUID()
+		let source = PresentationSource()
+		await store.send(.submit(id: first, intent: .messagePinned, source: source))
+		await store.send(.submit(id: second, intent: .messagePinned, source: source))
+		await store.send(.submit(id: second, intent: .messagePinned, source: source))
+		#expect(store.state.pending.map(\.id) == [first, second])
+
+		await store.send(.withdraw(id: second))
+		await store.receive(.delegate(.requestEnded(id: second, reason: .withdrawn)))
+		#expect(store.state.pending.map(\.id) == [first])
+		await clock.advance(by: Queue.pendingLifetime)
+		await store.receive(.expired(first))
+		await store.receive(.delegate(.requestEnded(id: first, reason: .expired)))
+		store.exhaustivity = .on
+		await store.send(.withdraw(id: second))
+		await store.send(.finished(first))
+		await store.finish()
+	}
+
+	@Test func endingAVisitCompletesAnOutstandingRequestAndDiscardsNewOffscreenRequests() async {
+		let store = TestStore(initialState: Queue.State(visibility: .awaitingDismissal)) { Queue() } withDependencies: {
+			$0.presentationClock = AnyClock(TestClock<Duration>())
+		}
+		store.exhaustivity = .off
+		let waiting = UUID(), late = UUID()
+		await store.send(.submit(id: waiting, intent: .messagePinned, source: PresentationSource()))
+		await store.send(.endVisit)
+		await store.receive(.delegate(.requestEnded(id: waiting, reason: .offscreen)))
+		store.exhaustivity = .on
+		await store.send(.submit(id: late, intent: .messagePinned, source: PresentationSource()))
+		await store.receive(.delegate(.requestEnded(id: late, reason: .offscreen)))
+		await store.finish()
+	}
+
 	@Test func visibleSheetKeepsSlotThenPriorityAndFIFOChooseTheNextRequest() async {
 		let sheet = Request(id: UUID(), kind: .sheet, priority: .normal)
 		let normal = Request(id: UUID(), kind: .sheet, priority: .normal)
