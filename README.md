@@ -40,10 +40,10 @@ Try **Queue channel toast** from the same sheet. The request is visible in the r
 
 Tap **Queue both editors**. Enter a note in Editor A and tap **Save**. Editor B gets the next turn. Enter another note there and tap **Cancel** or swipe down. A’s saved text persists in memory, B’s previous text is preserved, and A’s save acknowledgement requests its own toast. To remove a waiting owner, open **Player details → Queue both editors → Remove Editor B** before closing player details.
 
-Each row declares the sheet on its own store. The sheet receives a scoped draft store after grant and can send ordinary draft actions such as `.textChanged("Hello")` and `.saveTapped`.
+Each row declares `@Bindable var store: StoreOf<EditorFeature>` and scopes the sheet from that store. The sheet receives a scoped draft store after grant and can send ordinary draft actions such as `.textChanged("Hello")` and `.saveTapped`.
 
 ```swift
-.queuedSheet(store: store, state: \.$draft, action: \.draft) { draftStore in
+.sheet(item: $store.scope(\.$draft, action: \.draft)) { draftStore in
     EditorSheet(store: draftStore)
 }
 ```

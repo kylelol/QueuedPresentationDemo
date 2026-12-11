@@ -74,14 +74,15 @@ struct MountedPresenterTests {
 			$0.uuid = .incrementing
 			$0.presentationClock = AnyClock(TestClock<Duration>())
 		}
-		let editor = try #require(stream.scope(state: \.editors, action: \.editors).first { _ in true })
+		@Bindable var editor = try #require(stream.scope(state: \.editors, action: \.editors).first { _ in true })
 		let queue = stream.scope(state: \.queue, action: \.queue)
 		editor.send(.editTapped)
 		let firstID = try #require(editor.$draft.entries.first?.id)
 		#expect(editor.draft == nil && queue.pending.first?.id == firstID)
 		let state = MountState()
+		let modifierLine: UInt = #line + 2
 		let row = Text("Editor")
-			.queuedSheet(store: editor, state: \.$draft, action: \.draft) { draft in
+			.sheet(item: $editor.scope(\.$draft, action: \.draft)) { draft in
 				Text(draft.text).onAppear {
 					state.shown.insert(draft.state.id)
 					draft.send(.textChanged("Edited through the sheet"))
@@ -92,6 +93,8 @@ struct MountedPresenterTests {
 		try await withWindow(row) { host in
 			try await eventually { state.shown == [firstID] && queue.mountedModalID == firstID }
 			#expect(editor.draft?.text == "Edited through the sheet")
+			let attachment = try #require(queue.events.first { $0.request.id == firstID && $0.phase == .presenterAttached })
+			#expect(attachment.modifierSite == PresentationSource(fileID: #fileID, line: modifierLine))
 			queue.send(.dismissModal(firstID))
 			if replaceWhileClosing {
 				editor.send(.cancelRequest(firstID))
@@ -104,6 +107,26 @@ struct MountedPresenterTests {
 			}
 			try await eventually { host.presentedViewController == nil && queue.activeModal == nil && editor.draft == nil }
 			#expect(queue.events.filter { $0.request.id == firstID && $0.phase == .finished }.count == 1)
+		}
+	}
+
+	@Test func ordinaryAndQueuedScopedSheetsUseTheirOwnOverloads() async throws {
+		let immediateID = UUID(), queuedID = UUID()
+		var initial = MixedSheetState()
+		initial.immediate = .init(id: immediateID)
+		initial.$queued.request(id: queuedID, .init(id: queuedID))
+		let store = Store(initialState: initial) {
+			EmptyReducer<MixedSheetState, MixedSheetAction>()
+				.ifLet(\.$immediate, action: \.immediate) { PlayerDetailsFeature() }
+		}
+		let mounted = MountState()
+		// An ordinary sheet can present without installing a queue host.
+		try await withWindow(MixedSheetView(store: store, mounted: mounted)) { host in
+			try await eventually { mounted.shown.contains(immediateID) && host.presentedViewController != nil }
+			store.send(.immediate(.dismiss))
+			try await eventually { host.presentedViewController == nil }
+			#expect(mounted.shown == [immediateID])
+			#expect(store.queued == nil && store.$queued.entries.map(\.id) == [queuedID])
 		}
 	}
 
@@ -322,6 +345,33 @@ struct MountedPresenterTests {
 			try await eventually { state.shown.contains(toast.id) }
 			#expect(queue.events.compactMap(\.response) == [.confirm])
 			queue.send(.finished(toast.id))
+		}
+	}
+
+	@ObservableState
+	fileprivate struct MixedSheetState {
+		@Presents var immediate: PlayerDetailsFeature.State?
+		@ObservationStateIgnored @QueuedPresentation var queued: PlayerDetailsFeature.State?
+	}
+
+	@CasePathable
+	fileprivate enum MixedSheetAction {
+		case immediate(PresentationAction<PlayerDetailsFeature.Action>)
+		case queued(QueuedPresentationAction<PlayerDetailsFeature.Action>)
+	}
+
+	private struct MixedSheetView: View {
+		@Bindable var store: Store<MixedSheetState, MixedSheetAction>
+		let mounted: MountState
+
+		var body: some View {
+			Text("Sheets")
+				.sheet(item: $store.scope(\.$immediate, action: \.immediate)) { child in
+					Text("Immediate").onAppear { mounted.shown.insert(child.state.id) }
+				}
+				.sheet(item: $store.scope(\.$queued, action: \.queued)) { child in
+					Text("Queued").onAppear { mounted.shown.insert(child.state.id) }
+				}
 		}
 	}
 

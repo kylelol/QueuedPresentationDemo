@@ -2,7 +2,7 @@ import ComposableArchitecture
 import SwiftUI
 
 struct PlayerView<Details: View>: View {
-	let store: StoreOf<PlayerFeature>
+	@Bindable var store: StoreOf<PlayerFeature>
 	let detailsView: (@escaping () -> Void) -> Details
 
 	var body: some View {
@@ -15,7 +15,7 @@ struct PlayerView<Details: View>: View {
 				store.send(.attentionRequired)
 			}
 		}
-		.queuedSheet(store: store, state: \.$details, action: \.details) { detailsStore in
+		.sheet(item: $store.scope(\.$details, action: \.details)) { detailsStore in
 			detailsView { detailsStore.send(.close) }
 		}
 	}

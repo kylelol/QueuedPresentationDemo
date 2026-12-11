@@ -18,7 +18,7 @@ struct EditorExamplesView: View {
 }
 
 struct EditorRow: View {
-	let store: StoreOf<EditorFeature>
+	@Bindable var store: StoreOf<EditorFeature>
 
 	var body: some View {
 		Button {
@@ -29,7 +29,7 @@ struct EditorRow: View {
 		}
 		.buttonStyle(.plain)
 		.disabled(store.saving != nil)
-		.queuedSheet(store: store, state: \.$draft, action: \.draft) { draftStore in
+		.sheet(item: $store.scope(\.$draft, action: \.draft)) { draftStore in
 			EditorSheet(store: draftStore)
 		}
 		.queuedToast(store.$saveToast) { message, dismiss in
