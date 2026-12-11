@@ -59,7 +59,6 @@ private struct ObservedConnection: QueuedPresentationProviding {
 			}
 			return .none
 		}
-		.queuedPresentations(Self.presentations)
 		.onChange(of: \.connected) { _, state in
 			if !state.connected {
 				let alert = AlertState<ChatFeature.AlertAction> { TextState("Retry connection?") }
@@ -72,6 +71,20 @@ private struct ObservedConnection: QueuedPresentationProviding {
 
 @MainActor
 struct QueuedCompositionTests {
+	@Test func standaloneProviderInstallsItsDeclaredLifecycleAroundItsBody() throws {
+		let store = Store(initialState: ObservedConnection.State()) { ObservedConnection() }
+		store.send(.disconnected)
+		let id = try #require(store.$alert.entries.first?.id)
+		store.send(.alert(.presented(id: id, .retry)))
+		#expect(store.retries == 0)
+		store.send(.alert(.lifecycle(id: id, .granted)))
+		#expect(store.alert?.id == id)
+		store.send(.alert(.presented(id: id, .retry)))
+		#expect(store.retries == 1)
+		store.send(.alert(.lifecycle(id: id, .ended(.dismissed))))
+		#expect(store.$alert.entries.isEmpty)
+	}
+
 	@Test func standardReducerModifierCanRequestAnAlertFromAnIdentifiedChild() throws {
 		let rows = StreamPresentations<ChatList>.forEach(\.chats, action: \.chats) { ObservedConnection() }
 		let store = Store(initialState: ChatList.State()) {

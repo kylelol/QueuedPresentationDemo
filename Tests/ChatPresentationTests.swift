@@ -39,6 +39,36 @@ struct ChatPresentationTests {
 		#expect(store.alert == nil && store.$alert.entries.isEmpty)
 	}
 
+	@Test func reconnectCancelsAllAlertsWithoutGrantingThemAnotherTurn() throws {
+		try withDependencies {
+			$0.uuid = .incrementing
+			$0.presentationClock = AnyClock(TestClock<Duration>())
+		} operation: {
+			var state = StreamFeature.State()
+			let alert = AlertState<ChatFeature.AlertAction> { TextState("Reconnect?") }
+			state.room.conversation.channel.chat.$alert.append(alert)
+			state.room.conversation.channel.chat.$alert.append(alert)
+			let ids = state.room.conversation.channel.chat.$alert.entries.map(\.id)
+			try #require(ids.count == 2)
+			let store = Store(initialState: state) { StreamFeature() }
+			store.send(.chat(.messagesReceived(3)))
+			let overlayID = try #require(store.room.conversation.channel.chat.$unreadPrompt.entries.first?.id)
+			store.reportVisiblePresenters()
+			#expect(store.queue.activeModal?.id == ids[0])
+			#expect(store.queue.pending.map(\.id) == [ids[1], overlayID])
+
+			store.send(.chat(.reconnected))
+			#expect(!store.room.conversation.channel.chat.$alert.hasRequest)
+			#expect(Set(store.queue.events.filter { $0.phase == .withdrawn }.map(\.request.id)) == Set(ids))
+			#expect(!store.queue.events.contains { $0.request.id == ids[1] && $0.phase == .granted })
+			#expect(store.queue.activeModal?.id == overlayID && store.queue.pending.isEmpty)
+
+			store.send(.queue(.finished(ids[0])))
+			#expect(store.queue.activeModal?.id == overlayID)
+			#expect(store.room.conversation.channel.chat.unreadPrompt?.count == 3)
+		}
+	}
+
 	@Test func unreadOverlayTracksLatestCountAcrossWaitingAppearanceAndDeferral() throws {
 		let store = Store(initialState: ChatFeature.State()) { ChatFeature() } withDependencies: {
 			$0.uuid = .incrementing

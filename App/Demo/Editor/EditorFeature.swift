@@ -21,12 +21,21 @@ struct EditorDraftFeature {
 		case saveTapped, cancelTapped
 	}
 
+	@Dependency(\.dismiss) var dismiss
+
 	var body: some ReducerOf<Self> {
 		Reduce { state, action in
-			if case let .textChanged(text) = action, !state.closing {
+			guard !state.closing else { return .none }
+			switch action {
+			case let .textChanged(text):
 				state.text = text
+				return .none
+			case .cancelTapped:
+				state.closing = true
+				return .run { _ in await dismiss() }
+			case .saveTapped:
+				return .none
 			}
-			return .none
 		}
 	}
 }
@@ -46,7 +55,7 @@ struct EditorFeature: QueuedPresentationProviding {
 		@ObservationStateIgnored @QueuedPresentation var draft: EditorDraftFeature.State?
 		@ObservationStateIgnored @QueuedPresentation var saveToast: String?
 		var saving: Save?
-		var isIdle: Bool { $draft.entries.isEmpty && saving == nil && $saveToast.entries.isEmpty }
+		var isIdle: Bool { !$draft.hasRequest && saving == nil && !$saveToast.hasRequest }
 	}
 
 	enum Action {
@@ -54,7 +63,7 @@ struct EditorFeature: QueuedPresentationProviding {
 		case saveToast(QueuedPresentationAction<Never>)
 		case draft(QueuedPresentationAction<EditorDraftFeature.Action>)
 		case saveCompleted(UUID)
-		case cancelRequest(UUID)
+		case cancelDraft
 	}
 
 	@Dependency(\.continuousClock) var clock
@@ -84,10 +93,6 @@ struct EditorFeature: QueuedPresentationProviding {
 					await send(.saveCompleted(id))
 				}
 
-			case let .draft(.presented(id, .cancelTapped)):
-				guard state.draft?.closing == false else { return .none }
-				state.$draft.remove(id)
-
 			case let .saveCompleted(id):
 				guard let save = state.saving, save.requestID == id else { return .none }
 				state.savedText = save.text
@@ -97,14 +102,13 @@ struct EditorFeature: QueuedPresentationProviding {
 			case let .draft(.lifecycle(id, .dismissing)):
 				state.$draft.update(id: id) { $0.closing = true }
 
-			case let .cancelRequest(id):
-				state.$draft.remove(id)
+			case .cancelDraft:
+				state.$draft.cancelAll()
 
 			case .draft, .saveToast:
 				break
 			}
 			return .none
 		}
-		.queuedPresentations(Self.presentations)
 	}
 }

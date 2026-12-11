@@ -223,7 +223,7 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 
 			case let .command(.withdraw(intent)):
 				guard let request = state.outstanding(intent) else { return .none }
-				return withdraw(request.id, in: &state)
+				return withdraw([request.id], in: &state)
 
 			case let .toastAppeared(id):
 				guard let request = state.activeToasts.values.first(where: { $0.id == id }),
@@ -314,15 +314,24 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 		return enqueue(Request(id: id ?? uuid(), intent: intent, source: source), in: &state, recording: expired)
 	}
 
-	func withdraw(_ id: UUID, in state: inout State) -> Effect<Action> {
-		if state.mountedModalID == id {
-			state.modalDismissal = .withdrawal
-			return .none
+	/// Remove the whole batch before admitting a successor. A mounted sheet still owns its slot until onDismiss.
+	func withdraw(_ ids: [UUID], in state: inout State) -> Effect<Action> {
+		guard !ids.isEmpty else { return .none }
+		var events: [Event] = []
+		for id in ids {
+			if state.mountedModalID == id {
+				state.modalDismissal = .withdrawal
+			} else if let request = state.release(id) {
+				events.append(Event(request: request, phase: .withdrawn))
+			}
 		}
-		if let request = state.release(id) {
-			return schedule(after: Event(request: request, phase: .withdrawn), in: &state)
+		let withdrawn = Set(ids)
+		state.pending.removeAll { request in
+			guard withdrawn.contains(request.id) else { return false }
+			events.append(Event(request: request, phase: .withdrawn))
+			return true
 		}
-		return removePending(id, phase: .withdrawn, in: &state)
+		return events.isEmpty ? .none : schedule(recording: events, in: &state)
 	}
 
 	func enqueue(_ request: Request, in state: inout State, recording earlier: [Event] = []) -> Effect<Action> {

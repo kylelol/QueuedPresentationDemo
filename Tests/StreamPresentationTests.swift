@@ -243,7 +243,7 @@ struct StreamPresentationTests {
 		let owner = try #require(stream.unmountedDemoEditorID)
 		let sheet = try #require(stream.queue.pending.first)
 		stream.reportVisiblePresenters()
-		stream.send(.editors(.element(id: owner, action: .cancelRequest(sheet.id))))
+		stream.send(.editors(.element(id: owner, action: .cancelDraft)))
 		#expect(stream.editors[id: owner]?.$draft.entries.isEmpty == true)
 		#expect(stream.queue.events.contains(.init(request: sheet, phase: .withdrawn)))
 		let toasts = stream.room.conversation.channel.$activityToast.entries.map(\.id)
@@ -453,6 +453,7 @@ struct StreamPresentationTests {
 		stream.send(.queue(.modalPresenterMounted(second.id)))
 		stream.send(.editors(.element(id: b.id, action: .draft(.presented(id: second.id, .textChanged("Discard"))))))
 		stream.send(.editors(.element(id: b.id, action: .draft(.presented(id: second.id, .cancelTapped)))))
+		try await eventually { stream.queue.dismissingModalID == second.id }
 		#expect(stream.queue.activeToasts.isEmpty)
 		stream.send(.queue(.finished(second.id)))
 		#expect(stream.editors[id: b.id]?.savedText == "")

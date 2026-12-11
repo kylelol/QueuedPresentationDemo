@@ -80,11 +80,13 @@ struct MountedPresenterTests {
 		let firstID = try #require(editor.$draft.entries.first?.id)
 		#expect(editor.draft == nil && queue.pending.first?.id == firstID)
 		let state = MountState()
+		var cancelFromSheet: (() -> Void)?
 		let modifierLine: UInt = #line + 2
 		let row = Text("Editor")
 			.sheet(item: $editor.scope(\.$draft, action: \.draft)) { draft in
 				Text(draft.text).onAppear {
 					state.shown.insert(draft.state.id)
+					cancelFromSheet = { draft.send(.cancelTapped) }
 					draft.send(.textChanged("Edited through the sheet"))
 				}
 			}
@@ -95,17 +97,21 @@ struct MountedPresenterTests {
 			#expect(editor.draft?.text == "Edited through the sheet")
 			let attachment = try #require(queue.events.first { $0.request.id == firstID && $0.phase == .presenterAttached })
 			#expect(attachment.modifierSite == PresentationSource(fileID: #fileID, line: modifierLine))
-			queue.send(.dismissModal(firstID))
 			if replaceWhileClosing {
-				editor.send(.cancelRequest(firstID))
+				queue.send(.dismissModal(firstID))
+				editor.send(.cancelDraft)
 				editor.send(.editTapped)
 				let replacement = try #require(editor.$draft.entries.first?.id)
 				#expect(replacement != firstID && editor.draft == nil)
 				try await eventually { state.shown.contains(replacement) && queue.mountedModalID == replacement }
 				#expect(editor.draft?.id == replacement)
 				queue.send(.dismissModal(replacement))
+			} else {
+				let cancel = try #require(cancelFromSheet)
+				cancel()
 			}
-			try await eventually { host.presentedViewController == nil && queue.activeModal == nil && editor.draft == nil }
+			try await eventually { editor.draft == nil }
+			try await eventually { host.presentedViewController == nil && queue.activeModal == nil }
 			#expect(queue.events.filter { $0.request.id == firstID && $0.phase == .finished }.count == 1)
 		}
 	}

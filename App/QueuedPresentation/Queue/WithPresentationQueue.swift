@@ -21,6 +21,7 @@ private struct WithPresentationQueue<Feature: Reducer, Intent: QueuedPresentatio
 	private let route: AnyCasePath<Action, Queue.Action>
 	private let features: Reduce<State, Action>
 	private let presentationOwners: (State) -> [PresentationOwner<Action, Intent>]
+	private let dismissingSheet: (State, Action) -> UUID?
 
 	init(
 		base: some Reducer<State, Action>,
@@ -30,6 +31,7 @@ private struct WithPresentationQueue<Feature: Reducer, Intent: QueuedPresentatio
 		queue = state
 		route = AnyCasePath(action)
 		presentationOwners = presentations.owners
+		dismissingSheet = presentations.dismissingSheet
 		features = presentations.install(Reduce(base))
 	}
 
@@ -43,7 +45,13 @@ private struct WithPresentationQueue<Feature: Reducer, Intent: QueuedPresentatio
 			let closingID = state[keyPath: queue].dismissingModalID
 
 			let scheduler = Queue()
-			let queueEffect = route.extract(from: action).map {
+			var queueAction = route.extract(from: action)
+			if queueAction == nil, let modal = state[keyPath: queue].activeModal, modal.kind == .sheet,
+			   dismissingSheet(state, action) == modal.id {
+				// The child dismissed itself. A mounted sheet holds its slot through native onDismiss.
+				queueAction = .dismissModal(modal.id)
+			}
+			let queueEffect = queueAction.map {
 				scheduler._reduce(into: &state[keyPath: queue], action: $0).map(route.embed)
 			} ?? .none
 			let featureEffect = features._reduce(into: &state, action: action)
@@ -69,8 +77,9 @@ private struct WithPresentationQueue<Feature: Reducer, Intent: QueuedPresentatio
 		let scheduler = Queue()
 		let currentIDs = Set(owners.flatMap { $0.requests.map(\.id) })
 		var effects: [Effect<Action>] = []
-		for id in queue.registrations.ids where !currentIDs.contains(id) && queue.dismissingModalID != id {
-			effects.append(scheduler.withdraw(id, in: &queue).map(route.embed))
+		let withdrawn = queue.registrations.ids.elements.filter { !currentIDs.contains($0) && queue.dismissingModalID != $0 }
+		if !withdrawn.isEmpty {
+			effects.append(scheduler.withdraw(withdrawn, in: &queue).map(route.embed))
 		}
 		for owner in owners {
 			for request in owner.requests {

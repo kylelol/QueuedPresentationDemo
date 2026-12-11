@@ -18,6 +18,7 @@ struct QueuedPresentationState<Request, Destination> {
 		fileprivate(set) var source: PresentationSource
 		fileprivate(set) var request: Request
 		fileprivate(set) var phase: Phase = .requested
+		fileprivate(set) var sheetGrant: QueuedSheetGrant?
 
 		var destination: Destination? {
 			if case let .active(value) = phase { return value }
@@ -40,6 +41,9 @@ struct QueuedPresentationState<Request, Destination> {
 
 	var wrappedValue: Destination? { entries.lazy.compactMap(\.destination).first }
 
+	/// True while this property has any waiting or granted occurrence.
+	var hasRequest: Bool { !entries.isEmpty }
+
 	/// Keep the first request while it is waiting or active.
 	mutating func request(_ value: @autoclosure () -> Request, fileID: String = #fileID, line: UInt = #line) {
 		guard entries.isEmpty else { return }
@@ -59,8 +63,26 @@ struct QueuedPresentationState<Request, Destination> {
 		entries.append(Entry(id: id, source: .init(fileID: fileID, line: line), request: value))
 	}
 
+	/// Uses the payload's occurrence ID and constructs it only when this property can accept a request.
+	mutating func request(id: KeyPath<Request, UUID>, _ value: @autoclosure () -> Request,
+						  fileID: String = #fileID, line: UInt = #line) {
+		guard !hasRequest else { return }
+		let payload = value()
+		request(id: payload[keyPath: id], payload, fileID: fileID, line: line)
+	}
+
 	subscript(active id: UUID) -> Destination? {
 		entries.first { $0.id == id }?.destination
+	}
+
+	/// Establish a dismissal scope on the sheet's first action in each grant.
+	mutating func sheetGrant(for id: UUID) -> (grant: QueuedSheetGrant, isNew: Bool)? {
+		guard let index = entries.firstIndex(where: { $0.id == id }), entries[index].destination != nil
+		else { return nil }
+		if let existing = entries[index].sheetGrant { return (existing, false) }
+		let grant = QueuedSheetGrant()
+		entries[index].sheetGrant = grant
+		return (grant, true)
 	}
 
 	/// Keep a changing field current while waiting, visible, and across a future regrant.
@@ -102,6 +124,12 @@ struct QueuedPresentationState<Request, Destination> {
 		guard let index = entries.firstIndex(where: { $0.id == id }),
 			case .active = entries[index].phase else { return }
 		entries[index].phase = .requested
+		entries[index].sheetGrant = nil
+	}
+
+	/// Withdraw every waiting and active occurrence owned by this property.
+	mutating func cancelAll() {
+		entries.removeAll()
 	}
 
 	mutating func remove(_ id: UUID) {

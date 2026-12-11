@@ -30,14 +30,11 @@ struct PlayerFeature: QueuedPresentationProviding {
 				} else {
 					state.$details.request { id in PlayerDetailsFeature.State(id: id, needsAttention: true) }
 				}
-			case let .details(.presented(id, .close)):
-				state.$details.remove(id)
 			case .details:
 				break
 			}
 			return .none
 		}
-		.queuedPresentations(Self.presentations)
 	}
 }
 
@@ -50,5 +47,14 @@ struct PlayerDetailsFeature {
 	}
 
 	enum Action { case close }
-	var body: some ReducerOf<Self> { EmptyReducer() }
+	@Dependency(\.dismiss) var dismiss
+
+	var body: some ReducerOf<Self> {
+		Reduce { _, action in
+			switch action {
+			case .close:
+				return .run { [dismiss] _ in await dismiss() }
+			}
+		}
+	}
 }

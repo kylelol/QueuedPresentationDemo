@@ -59,6 +59,5 @@ struct ChannelFeature: QueuedPresentationProviding {
 			}
 			return .none
 		}
-		.queuedPresentations(Self.presentations)
 	}
 }

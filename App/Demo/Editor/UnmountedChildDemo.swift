@@ -16,7 +16,7 @@ struct UnmountedChildDemo: View {
 				LabeledContent("Waiting in this room", value: "\(store.queue.pending.count)")
 				if !store.showsDemoEditor {
 					Button("Mount child view") { store.send(.demo(.mountDemoEditor)) }
-					Button("Withdraw without mounting") { editor.send(.cancelRequest(request.id)) }
+					Button("Withdraw without mounting") { editor.send(.cancelDraft) }
 				}
 				Text("The toasts can go ahead. Mount the editor within 60 seconds to give its sheet the next eligible turn.")
 					.font(.footnote).foregroundStyle(.secondary)

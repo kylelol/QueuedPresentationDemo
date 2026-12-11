@@ -140,6 +140,147 @@ struct QueuedPresentationActionTests {
 		#expect(channel.lastToastLifecycle == .ended(.interrupted))
 	}
 
+	@Test func sheetCanDismissItselfAndAnOldDismissalCannotCloseItsReplacement() async throws {
+		let clock = TestClock()
+		let callbacks = LockIsolated<[DismissEffect]>([])
+		let store = TestStore(initialState: InteractionState()) {
+			Reduce<InteractionState, InteractionAction> { state, action in
+				if case let .request(value) = action { state.$toast.append(value) }
+				return .none
+			}
+			.queuedPresentation(\.$toast, action: \.toast) {
+				Reduce<String, String> { _, _ in
+					@Dependency(\.dismiss) var dismiss
+					let close = dismiss
+					callbacks.withValue { $0.append(close) }
+					return .run { _ in
+						try await clock.sleep(for: .seconds(1))
+						await close()
+					}
+				}
+			}
+		} withDependencies: { $0.uuid = .incrementing }
+		store.exhaustivity = .off
+		await store.send(.request("First"))
+		let first = try #require(store.state.$toast.entries.first?.id)
+		await store.send(.toast(.lifecycle(id: first, .granted)))
+		await store.send(.toast(.presented(id: first, "Close after a delay")))
+		await store.send(.toast(.lifecycle(id: first, .ended(.dismissed))))
+
+		await store.send(.request("Second"))
+		let second = try #require(store.state.$toast.entries.first?.id)
+		await store.send(.toast(.lifecycle(id: second, .granted)))
+		await store.send(.toast(.presented(id: second, "Close after a delay")))
+		let firstClose = try #require(callbacks.value.first)
+		await firstClose()
+		#expect(store.state.toast == "Second")
+		await clock.advance(by: .seconds(1))
+		await store.receive(\.toast.dismiss, second)
+		#expect(store.state.toast == nil)
+		await store.finish()
+	}
+
+	@Test func capturedDismissalSurvivesItsEffectButCannotDismissARegrantOrAnotherStore() async throws {
+		let id = UUID()
+		var initial = InteractionState()
+		initial.$toast.request(id: id, "Same occurrence ID")
+		let callbacks = LockIsolated<[DismissEffect]>([])
+		func makeStore() -> TestStore<InteractionState, InteractionAction> {
+			let store = TestStore(initialState: initial) {
+				EmptyReducer<InteractionState, InteractionAction>()
+					.queuedPresentation(\.$toast, action: \.toast) {
+						Reduce<String, String> { _, _ in
+							@Dependency(\.dismiss) var dismiss
+							return .run { [dismiss] _ in callbacks.withValue { $0.append(dismiss) } }
+						}
+					}
+			}
+			store.exhaustivity = .off
+			return store
+		}
+		let first = makeStore(), other = makeStore()
+		await first.send(.toast(.lifecycle(id: id, .granted)))
+		await first.send(.toast(.presented(id: id, "Register callback")))
+		await other.send(.toast(.lifecycle(id: id, .granted)))
+		await other.send(.toast(.presented(id: id, "Register callback")))
+		await first.send(.toast(.lifecycle(id: id, .deferred)))
+		await first.send(.toast(.lifecycle(id: id, .granted)))
+		await first.send(.toast(.presented(id: id, "Register again")))
+		try #require(callbacks.value.count == 3)
+
+		await callbacks.value[0]()
+		await callbacks.value[1]()
+		await other.receive(\.toast.dismiss, id)
+		// Advance the first store past any buffered actions before inspecting its regrant.
+		await first.send(.request("Check current grant"))
+		#expect(other.state.toast == nil && first.state.toast != nil)
+		await callbacks.value[2]()
+		await first.receive(\.toast.dismiss, id)
+		#expect(first.state.toast == nil)
+		await first.finish()
+		await other.finish()
+	}
+
+	@Test func playerSheetDismissalHoldsTheNextSheetUntilNativeCompletion() async throws {
+		let store = TestStore(initialState: StreamFeature.State()) { StreamFeature() } withDependencies: {
+			$0.uuid = .incrementing
+			$0.presentationClock = AnyClock(TestClock<Duration>())
+		}
+		store.exhaustivity = .off
+		await store.send(.player(.openDetails))
+		let playerID = try #require(store.state.player.$details.entries.first?.id)
+		let editor = store.state.editors[0].id
+		await store.send(.editors(.element(id: editor, action: .editTapped)))
+		let draftID = try #require(store.state.editors[id: editor]?.$draft.entries.first?.id)
+		await store.send(.queue(.presentersChanged([playerID, draftID])))
+		await store.receive(\.player.details, .lifecycle(id: playerID, .granted))
+		await store.send(.queue(.modalPresenterMounted(playerID)))
+		await store.send(.player(.details(.presented(id: playerID, .close))))
+		await store.receive(\.player.details.dismiss, playerID)
+		#expect(store.state.queue.dismissingModalID == playerID)
+		#expect(store.state.queue.pending.map(\.id) == [draftID])
+		await store.send(.queue(.finished(playerID)))
+		await store.receive(\.player.details, .lifecycle(id: playerID, .ended(.dismissed)))
+		#expect(store.state.queue.activeModal?.id == draftID)
+		await store.send(.queue(.finished(draftID)))
+		await store.finish()
+	}
+
+	@Test func anotherIdentifiedRowCanInvokeTheRegisteredSheetCallback() async throws {
+		let callback = LockIsolated<DismissEffect?>(nil)
+		let store = TestStore(initialState: StreamFeature.State()) {
+			EmptyReducer<StreamFeature.State, StreamFeature.Action>()
+				.forEach(\.editors, action: \.editors) {
+					Reduce<EditorFeature.State, EditorFeature.Action> { state, action in
+						switch action {
+						case .editTapped:
+							state.$draft.request { id in .init(id: id, title: "Edit", text: "") }
+						case .cancelDraft:
+							return .run { _ in await callback.value?() }
+						default: break
+						}
+						return .none
+					}
+					.queuedPresentation(\.$draft, action: \.draft) {
+						Reduce<EditorDraftFeature.State, EditorDraftFeature.Action> { _, _ in
+							@Dependency(\.dismiss) var dismiss
+							return .run { [dismiss] _ in callback.setValue(dismiss) }
+						}
+					}
+				}
+		} withDependencies: { $0.uuid = .incrementing }
+		store.exhaustivity = .off
+		let origin = store.state.editors[0].id, caller = store.state.editors[1].id
+		await store.send(.editors(.element(id: origin, action: .editTapped)))
+		let id = try #require(store.state.editors[id: origin]?.$draft.entries.first?.id)
+		await store.send(.editors(.element(id: origin, action: .draft(.lifecycle(id: id, .granted)))))
+		await store.send(.editors(.element(id: origin, action: .draft(.presented(id: id, .textChanged("Arm"))))))
+		await store.send(.editors(.element(id: caller, action: .cancelDraft)))
+		await store.receive(\.editors[id: origin].draft.dismiss, id)
+		#expect(store.state.editors[id: origin]?.draft == nil)
+		await store.finish()
+	}
+
 	@Test(arguments: [QueuedPresentationLifecycle.deferred, .ended(.dismissed)])
 	func losingTheGrantCancelsOnlyTheDestinationEffect(_ phase: QueuedPresentationLifecycle) async {
 		let clock = TestClock()

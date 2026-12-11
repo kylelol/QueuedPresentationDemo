@@ -36,6 +36,34 @@ struct QueuedPresentationTests {
 		}
 	}
 
+	@Test func hasRequestTracksWaitingAndGrantedValuesUntilCancelled() {
+		@QueuedPresentation var sheet: String?
+		let id = UUID()
+		#expect(!$sheet.hasRequest)
+		$sheet.request(id: id, "First")
+		#expect($sheet.hasRequest && sheet == nil)
+		$sheet.grant(id)
+		#expect($sheet.hasRequest && sheet == "First")
+		$sheet.cancelAll()
+		#expect(!$sheet.hasRequest && sheet == nil)
+	}
+
+	@Test func requestingByPayloadIDBuildsOnceAndCapturesTheCallSite() throws {
+		@QueuedPresentation var alert: AlertState<Never>?
+		var builds = 0
+		func makeAlert() -> AlertState<Never> {
+			builds += 1
+			return AlertState { TextState("Finished") }
+		}
+		let requestLine: UInt = #line + 1
+		$alert.request(id: \.id, makeAlert())
+		let entry = try #require($alert.entries.first)
+		#expect(entry.id == entry.request.id)
+		#expect(entry.source == PresentationSource(fileID: #fileID, line: requestLine))
+		$alert.request(id: \.id, makeAlert())
+		#expect(builds == 1)
+	}
+
 	private struct EditRequest {
 		let documentID: UUID
 		let savedText: String

@@ -582,7 +582,7 @@ struct PresentationQueueTests {
 					let effect: Effect<Queue.Action>
 					switch action {
 					case let .requested(request): effect = scheduler.enqueue(request, in: &state)
-					case let .withdrawn(id): effect = scheduler.withdraw(id, in: &state)
+					case let .withdrawn(id): effect = scheduler.withdraw([id], in: &state)
 					case .queue: return .none
 					}
 					return effect.map(SchedulerAction.queue)

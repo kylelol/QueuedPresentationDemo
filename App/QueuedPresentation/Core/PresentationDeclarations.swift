@@ -1,9 +1,16 @@
 import ComposableArchitecture
 import Foundation
 
-protocol QueuedPresentationProviding: Reducer {
+protocol QueuedPresentationProviding: Reducer where Body: Reducer<State, Action> {
 	associatedtype PresentationIntent: QueuedPresentationIntent
 	static var presentations: PresentationDeclarations<Self, PresentationIntent> { get }
+}
+
+extension QueuedPresentationProviding {
+	/// Install around the feature body at TCA's reduction entry point, including in a standalone store.
+	func _reduce(into state: inout State, action: Action) -> Effect<Action> {
+		Self.presentations.install(Reduce(body))._reduce(into: &state, action: action)
+	}
 }
 
 struct PresentationDeclarations<Feature: Reducer, Intent: QueuedPresentationIntent> {
@@ -13,8 +20,13 @@ struct PresentationDeclarations<Feature: Reducer, Intent: QueuedPresentationInte
 
 	let owners: (State) -> [PresentationOwner<Action, Intent>]
 	let install: (Base) -> Base
+	let dismissingSheet: (State, Action) -> UUID?
 
-	private init(owners: @escaping (State) -> [PresentationOwner<Action, Intent>], install: @escaping (Base) -> Base) {
+	private init(
+		dismissingSheet: @escaping (State, Action) -> UUID?,
+		owners: @escaping (State) -> [PresentationOwner<Action, Intent>], install: @escaping (Base) -> Base
+	) {
+		self.dismissingSheet = dismissingSheet
 		self.owners = owners
 		self.install = install
 	}
@@ -22,6 +34,9 @@ struct PresentationDeclarations<Feature: Reducer, Intent: QueuedPresentationInte
 	init(_ first: Self, _ rest: Self...) {
 		let declarations = [first] + rest
 		self.owners = { state in declarations.flatMap { $0.owners(state) } }
+		self.dismissingSheet = { state, action in
+			declarations.lazy.compactMap { $0.dismissingSheet(state, action) }.first
+		}
 		// Nest in reverse so sibling scopes run in declaration order before the owner.
 		self.install = { base in
 			declarations.reversed().reduce(base) { reducer, declaration in declaration.install(reducer) }
@@ -34,7 +49,9 @@ struct PresentationDeclarations<Feature: Reducer, Intent: QueuedPresentationInte
 	) -> Self where Child.PresentationIntent == Intent {
 		let declarations = Child.presentations
 		let route = AnyCasePath(action)
-		return Self { parent in
+		return Self(dismissingSheet: { parent, action in
+			route.extract(from: action).flatMap { declarations.dismissingSheet(parent[keyPath: state], $0) }
+		}) { parent in
 			declarations.owners(parent[keyPath: state]).map { $0.map(id: .child(state, $0.id), route.embed) }
 		} install: { base in
 			Base(CombineReducers {
@@ -51,7 +68,11 @@ struct PresentationDeclarations<Feature: Reducer, Intent: QueuedPresentationInte
 	) -> Self where Child.PresentationIntent == Intent {
 		let declarations = Child.presentations
 		let route = AnyCasePath(action)
-		return Self { parent in
+		return Self(dismissingSheet: { parent, action in
+			guard case let .element(id, childAction)? = route.extract(from: action),
+				  let element = parent[keyPath: collection][id: id] else { return nil }
+			return declarations.dismissingSheet(element, childAction)
+		}) { parent in
 			let elements = parent[keyPath: collection]
 			return zip(elements.ids, elements).flatMap { id, element in
 				declarations.owners(element).map { owner in
@@ -126,7 +147,11 @@ extension PresentationDeclarations where Action: CasePathable {
 		action: CaseKeyPath<Action, QueuedPresentationAction<Child.Action>>,
 		intent: @escaping (State, Child.State) -> Intent, destination: @escaping () -> Child
 	) -> Self where Action: SendableMetatype {
-		Self(storage, action: action, intent: intent, response: nil) { base in
+		let dismiss = AnyCasePath(action.appending(path: \.dismiss))
+		return Self(storage, action: action, intent: intent, response: nil, dismissingSheet: { state, action in
+			guard let id = dismiss.extract(from: action), state[keyPath: storage][active: id] != nil else { return nil }
+			return id
+		}) { base in
 			Base(base.queuedPresentation(storage, action: action, destination: destination))
 		}
 	}
@@ -143,10 +168,12 @@ extension PresentationDeclarations where Action: CasePathable {
 		_ storage: KeyPath<State, QueuedPresentationState<Input, Destination>>,
 		action: CaseKeyPath<Action, QueuedPresentationAction<LocalAction>>,
 		intent: @escaping (State, Input) -> Intent, response: CaseKeyPath<Intent.Response, LocalAction>?,
+		dismissingSheet: @escaping (State, Action) -> UUID? = { _, _ in nil },
 		install: @escaping (Base) -> Base
 	) {
 		let route = AnyCasePath(action)
 		let extract = response.map(AnyCasePath.init)
+		self.dismissingSheet = dismissingSheet
 		self.owners = { state in
 			let value = state[keyPath: storage]
 			return [PresentationOwner(
@@ -158,14 +185,6 @@ extension PresentationDeclarations where Action: CasePathable {
 			)]
 		}
 		self.install = install
-	}
-}
-
-extension Reducer {
-	func queuedPresentations<Feature, Intent>(
-		_ declarations: PresentationDeclarations<Feature, Intent>
-	) -> some Reducer<State, Action> where Feature.State == State, Feature.Action == Action {
-		declarations.install(Reduce(self))
 	}
 }
 

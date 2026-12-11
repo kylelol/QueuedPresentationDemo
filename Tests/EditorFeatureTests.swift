@@ -55,6 +55,7 @@ struct EditorFeatureTests {
 		await store.send(.draft(.presented(id: first, .textChanged("Discard me"))))
 		if cancelButton {
 			await store.send(.draft(.presented(id: first, .cancelTapped)))
+			await store.receive(\.draft.dismiss, first)
 		} else {
 			await store.send(.draft(.lifecycle(id: first, .dismissing)))
 			await store.send(.draft(.presented(id: first, .saveTapped)))
@@ -74,9 +75,25 @@ struct EditorFeatureTests {
 		await store.send(.draft(.presented(id: first, .saveTapped)))
 		#expect(store.state.draft?.id == next && store.state.draft?.text == "Original")
 		#expect(store.state.saving == nil && store.state.$saveToast.entries.isEmpty)
-		await store.send(.cancelRequest(next))
+		await store.send(.cancelDraft)
 		#expect(store.state.draft == nil)
 		await store.finish()
+	}
+
+	@Test func cancelImmediatelyPreventsSavingTheDiscardedText() throws {
+		let store = Store(initialState: EditorFeature.State(owner: .init(id: UUID(), name: "Editor"))) {
+			EditorFeature()
+		} withDependencies: {
+			$0.uuid = .incrementing
+			$0.continuousClock = ImmediateClock()
+		}
+		store.send(.editTapped)
+		let id = try #require(store.$draft.entries.first?.id)
+		store.send(.draft(.lifecycle(id: id, .granted)))
+		store.send(.draft(.presented(id: id, .textChanged("Discard me"))))
+		store.send(.draft(.presented(id: id, .cancelTapped)))
+		store.send(.draft(.presented(id: id, .saveTapped)))
+		#expect(store.saving == nil && store.savedText.isEmpty)
 	}
 
 	@Test func twoSaveAcknowledgementsKeepDistinctToastsUntilEachEnds() async throws {

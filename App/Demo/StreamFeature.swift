@@ -118,10 +118,6 @@ struct RoomFeature: QueuedPresentationProviding {
 	static var presentations: StreamPresentations<Self> {
 		.scope(state: \.conversation, action: \.conversation) { ConversationFeature() }
 	}
-
-	var body: some ReducerOf<Self> {
-		EmptyReducer().queuedPresentations(Self.presentations)
-	}
 }
 
 @Reducer
@@ -132,9 +128,5 @@ struct ConversationFeature: QueuedPresentationProviding {
 
 	static var presentations: StreamPresentations<Self> {
 		.scope(state: \.channel, action: \.channel) { ChannelFeature() }
-	}
-
-	var body: some ReducerOf<Self> {
-		EmptyReducer().queuedPresentations(Self.presentations)
 	}
 }

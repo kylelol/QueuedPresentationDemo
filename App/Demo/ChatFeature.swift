@@ -79,20 +79,17 @@ struct ChatFeature: QueuedPresentationProviding {
 				state.$toast.request(SyncToast(message: "Chat is up to date"))
 			case .disconnected:
 				state.connected = false
-				if state.$alert.entries.isEmpty {
-					let alert = AlertState<AlertAction> {
-						TextState("Reconnect chat?")
-					} actions: {
-						ButtonState(action: .retry) { TextState("Retry") }
-						ButtonState(role: .cancel) { TextState("Later") }
-					} message: {
-						TextState("The stream is still playing. Retry to rejoin the conversation.")
-					}
-					state.$alert.request(id: alert.id, alert)
-				}
+				state.$alert.request(id: \.id, AlertState {
+					TextState("Reconnect chat?")
+				} actions: {
+					ButtonState(action: .retry) { TextState("Retry") }
+					ButtonState(role: .cancel) { TextState("Later") }
+				} message: {
+					TextState("The stream is still playing. Retry to rejoin the conversation.")
+				})
 			case .reconnected:
 				state.connected = true
-				if let id = state.$alert.entries.first?.id { state.$alert.remove(id) }
+				state.$alert.cancelAll()
 			case let .messagesReceived(count):
 				guard count > 0 else { return .none }
 				state.unreadCount += count
@@ -112,6 +109,5 @@ struct ChatFeature: QueuedPresentationProviding {
 			}
 			return .none
 		}
-		.queuedPresentations(Self.presentations)
 	}
 }
