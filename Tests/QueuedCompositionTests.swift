@@ -71,6 +71,35 @@ private struct ObservedConnection: QueuedPresentationProviding {
 
 @MainActor
 struct QueuedCompositionTests {
+	@Test func resettingAnEditorEndsItsSheetEffectsEvenWhenItsOldStateIsRetained() async throws {
+		let store = TestStore(initialState: StreamFeature.State()) {
+			Reduce<StreamFeature.State, StreamFeature.Action> { state, action in
+				if case let .removeEditor(id) = action, let owner = state.editors[id: id]?.owner {
+					// Replace the row's state at the same path without sending an action to the row.
+					state.editors[id: id] = EditorFeature.State(owner: owner)
+				}
+				return .none
+			}
+			.presentationQueue(\.queue, action: \.queue, presentations: StreamFeature.presentations)
+		} withDependencies: {
+			$0.uuid = .incrementing
+			$0.presentationClock = AnyClock(TestClock<Duration>())
+		}
+		store.exhaustivity = .off
+		let row = store.state.editors[0].id
+		await store.send(.editors(.element(id: row, action: .editTapped)))
+		let id = try #require(store.state.queue.pending.first?.id)
+		await store.send(.queue(.presentersChanged([id])))
+		await store.receive(\.editors[id: row].draft, .lifecycle(id: id, .granted))
+		let sheetEffect = await store.send(.editors(.element(id: row, action: .draft(.presented(id: id, .textChanged("Old draft"))))))
+		let snapshot = try #require(store.state.editors[id: row])
+		defer { withExtendedLifetime(snapshot) {} }
+
+		await store.send(.removeEditor(row))
+		#expect(store.state.queue.activeModal == nil && store.state.editors[id: row]?.draft == nil)
+		await sheetEffect.finish(timeout: .seconds(1))
+	}
+
 	@Test func standaloneProviderInstallsItsDeclaredLifecycleAroundItsBody() throws {
 		let store = Store(initialState: ObservedConnection.State()) { ObservedConnection() }
 		store.send(.disconnected)

@@ -180,6 +180,7 @@ extension PresentationDeclarations where Action: CasePathable {
 				id: .property(storage, instance: value.effectScope),
 				responseCase: response,
 				requests: value.entries.map { .init(id: $0.id, intent: intent(state, $0.request), source: $0.source) },
+				sheetGrant: { id in value.entries.first { $0.id == id }?.sheetGrant },
 				lifecycle: { route.embed(.lifecycle(id: $0, $1)) },
 				respond: { id, input in extract?.extract(from: input).map { route.embed(.presented(id: id, $0)) } }
 			)]
@@ -201,11 +202,12 @@ struct PresentationOwner<Action, Intent: QueuedPresentationIntent> {
 	let id: PresentationOwnerID
 	let responseCase: PartialCaseKeyPath<Intent.Response>?
 	let requests: [PresentationQueueFeature<Intent>.Request]
+	let sheetGrant: (UUID) -> QueuedSheetGrant?
 	let lifecycle: (UUID, QueuedPresentationLifecycle) -> Action
 	let respond: (UUID, Intent.Response) -> Action?
 
 	func map<Parent>(id: PresentationOwnerID, _ embed: @escaping (Action) -> Parent) -> PresentationOwner<Parent, Intent> {
-		.init(id: id, responseCase: responseCase, requests: requests,
+		.init(id: id, responseCase: responseCase, requests: requests, sheetGrant: sheetGrant,
 			  lifecycle: { embed(lifecycle($0, $1)) },
 			  respond: { respond($0, $1).map(embed) })
 	}

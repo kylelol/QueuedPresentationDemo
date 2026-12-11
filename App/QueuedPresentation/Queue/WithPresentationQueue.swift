@@ -43,6 +43,10 @@ private struct WithPresentationQueue<Feature: Reducer, Intent: QueuedPresentatio
 			let hiddenIDs = wasOffscreen ? Set(presentationOwners(state).flatMap { $0.requests.map(\.id) }) : []
 			let eventCount = state[keyPath: queue].events.count
 			let closingID = state[keyPath: queue].dismissingModalID
+			let registration = state[keyPath: queue].activeModal.flatMap { modal in
+				modal.kind == .sheet ? state[keyPath: queue].registrations[id: modal.id] : nil
+			}
+			let previousGrant = registration.flatMap { sheetGrant(for: $0, in: presentationOwners(state)) }
 
 			let scheduler = Queue()
 			var queueAction = route.extract(from: action)
@@ -58,8 +62,18 @@ private struct WithPresentationQueue<Feature: Reducer, Intent: QueuedPresentatio
 			let owners = presentationOwners(state)
 			let changes = reconcile(owners, hiddenIDs: hiddenIDs,
 									eventCount: eventCount, closingID: closingID, queue: &state[keyPath: queue])
+			// The parent can replace an owner without running its reducer. Retained snapshots
+			// must not keep that owner's dismiss callback or any of its child effects alive.
+			if let registration, let previousGrant, sheetGrant(for: registration, in: owners) !== previousGrant {
+				previousGrant.invalidate()
+				return .merge(changes, featureEffect, queueEffect, .cancel(id: previousGrant.effectID))
+			}
 			return .merge(changes, featureEffect, queueEffect)
 		}
+	}
+
+	private func sheetGrant(for registration: Queue.Registration, in owners: [PresentationOwner<Action, Intent>]) -> QueuedSheetGrant? {
+		owners.first { $0.id == registration.ownerID }?.sheetGrant(registration.id)
 	}
 
 	private func reconcile(_ owners: [PresentationOwner<Action, Intent>], hiddenIDs: Set<UUID>,
