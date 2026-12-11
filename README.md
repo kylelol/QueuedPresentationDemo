@@ -8,6 +8,8 @@ To adopt the helper in an existing TCA app, add the [QueuedPresentation sources]
 
 For an agent-led integration, start with the [handoff and acceptance checks](HANDOFF.md#first-integration-in-the-receiving-app). To run the sample, open [QueuedPresentationDemo.xcodeproj](QueuedPresentationDemo.xcodeproj) and follow the [demo walkthrough](DEMO.md).
 
+The sample also includes a **Notice center** tab for apps with standardized components. A download row four scopes below the screen requests a notice through a dependency and handles Retry locally. Both tabs use the same queue and SwiftUI presentation modifiers. [Try the two tabs](DEMO.md#try-notice-center) · [Notice center sources](App/NoticeDemo)
+
 ## Add a toast to a feature
 
 Suppose your download client sends `.downloadFinished(fileName)` to a reducer. Give the feature a value to display, an action for that presentation, and a declaration connecting them. `AppPresentation` is the app’s scheduling policy, defined below.

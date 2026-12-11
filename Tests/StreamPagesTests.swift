@@ -190,4 +190,18 @@ struct StreamPagesTests {
 		#expect(pager.pages[id: a]?.queue.events.isEmpty == true)
 		#expect(pager.pages[id: a]?.queue.activeModal == nil)
 	}
+
+	@Test func leavingFeatureOwnedTabEndsTheVisitAndReturningAllowsNewRequests() throws {
+		let pager = makeStore()
+		let id = pager.selectedID
+		pager.send(.pages(.element(id: id, action: .channel(.queueThreeToasts))))
+		#expect(pager.pages[id: id]?.queue.pending.count == 3)
+		pager.send(.tabHidden)
+		pager.send(.pages(.element(id: id, action: .channel(.messagePinned))))
+		#expect(pager.pages[id: id]?.queue == .init(queueID: id, visibility: .offscreen))
+		pager.send(.appeared)
+		pager.send(.pages(.element(id: id, action: .channel(.messagePinned))))
+		#expect(pager.pages[id: id]?.queue.pending.map(\.intent) == [.messagePinned])
+		pager.send(.tabHidden)
+	}
 }

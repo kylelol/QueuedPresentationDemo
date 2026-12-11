@@ -2,6 +2,8 @@
 
 This standalone SwiftUI/TCA project is a reference for integrating a presentation queue into an existing app. The integration can start with one real screen. The [adoption guide](README.md) shows the complete API using a downloads feature. The [demo walkthrough](DEMO.md) gives the simulator steps for each behavior.
 
+The **Feature-owned** tab is the reference for the integration steps below. For a screen with standardized UI, compare the **Notice center** tab. Its child reducers send typed notices through a dependency scoped to the selected workspace visit. The screen owns the shared components and feeds requests into the same scheduler. Start with the row’s Retry action and follow its response back from the toast. [Notice center walkthrough](DEMO.md#follow-a-retry-from-four-levels-down) · [Separate PoC folder](App/NoticeDemo)
+
 ### Suggested assignment for the integration agent
 
 > Integrate queued presentations into one screen in the target repository. Identify its existing presentation flow, TCA version and module boundaries, then port the helper as source. Start with a real sheet and a toast requested by a feature event. Keep requests, content and interactions in the owning child. Give the screen its own queue and host. Verify dismissal, ordering and effect cancellation in the target app. Report the files changed, tests and simulator flow exercised, and any product decisions needed before migrating more features.

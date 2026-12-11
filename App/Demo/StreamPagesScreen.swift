@@ -22,13 +22,12 @@ struct StreamPagesScreen: View {
 					StreamScreen(store: page)
 						.queuedPresentationHost(
 							page.scope(state: \.queue, action: \.queue),
-							isSelected: store.selectedID == page.state.id
+							isSelected: store.tabVisible && store.selectedID == page.state.id
 						)
 						.tag(page.state.id)
 				}
 			}
 			.tabViewStyle(.page(indexDisplayMode: .never))
 		}
-		.onAppear { store.send(.appeared) }
 	}
 }

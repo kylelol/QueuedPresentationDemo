@@ -1,10 +1,39 @@
 # Queued presentation demo
 
-A child feature asks to present something. Its screen’s queue decides when it can appear. The child supplies the SwiftUI view and handles button taps in its own reducer. The room’s inline header messages, player sheets, editor drafts, native alerts, overlay alerts and toasts all follow this pattern.
+Both tabs use the same scheduler. In **Feature-owned**, a child supplies its destination and SwiftUI modifier. In **Notice center**, a child submits a notice to a workspace dependency and the screen supplies a standard component. The child can handle a button tap locally in either version.
 
 Open [QueuedPresentationDemo.xcodeproj](QueuedPresentationDemo.xcodeproj), select the **QueuedPresentationDemo** scheme and an iPhone simulator, then press **⌘R** to run or **⌘U** to test. The sample targets iOS 18 and uses TCA 1.26.2.
 
-## Where to start in the code
+## Try Notice center
+
+1. In **Personal**, tap **Fail download** on both files in quick succession. Each failure gets its own bottom toast. Tap **Retry** on the second toast. Only the second file’s retry count increases.
+2. Tap **Go offline**, then **Request urgent update**. The same space under the library title now shows the higher-priority update. Tap **Got it** to reveal **Working offline** again. If you reconnect before tapping **Got it**, the offline message has already been withdrawn.
+3. Fail a download and immediately tap **Show activity history**. The overlay waits for the toast to finish. The overlay reads this workspace’s download history, including which file was retried.
+4. Tap **Fail in 3s** in Personal, switch to **Shared**, then return to Personal. The old failure cannot post into either workspace, even if you switch back before the three seconds are up. Existing retry counts and activity records belong to the workspace and survive the switch. Its queue opens empty.
+
+### Follow a Retry from four levels down
+
+The path is **Screen → Workspace → Library → Downloads → Row**. Each level uses ordinary TCA composition. The row captures the client for the current visit when the failure effect starts.
+
+```swift
+// NoticeDownloadRow
+if await notices.request(.downloadFailed(file: file)) == .retryTapped {
+    await send(.retryTapped)
+}
+```
+
+The client gives each call a fresh ID internally. The screen receives the request and submits it to the shared queue. Once the queue grants the bottom slot, the screen’s toast displays the filename. Tapping Retry completes that specific call. Its row receives its own `.retryTapped` action, even when another request has identical content. For a one-way notice, the Library reducer can simply call `notices.post(.urgentUpdate)`.
+
+| Responsibility | Source |
+| --- | --- |
+| Child composition, request, and local Retry action | [NoticeWorkspaceFeature.swift](App/NoticeDemo/NoticeWorkspaceFeature.swift) |
+| Notice inputs, slot choice, and priority | [NoticeClient.swift](App/NoticeDemo/NoticeClient.swift) |
+| Visit-scoped inbox, cancellation, and per-request replies | [NoticeVisit.swift](App/NoticeDemo/NoticeVisit.swift) |
+| Inject the dependency, consume requests, and resolve responses | [NoticeScreenFeature.swift](App/NoticeDemo/NoticeScreenFeature.swift) |
+| Bind standard components to the shared toast, overlay, and inline modifiers | [NoticeSlots.swift](App/NoticeDemo/NoticeSlots.swift) |
+| Verify local responses, queue ordering, and leaving a workspace | [NoticeDemoTests.swift](Tests/NoticeDemo/NoticeDemoTests.swift) |
+
+## Where to start in Feature-owned
 
 | Layer | What to look for |
 | --- | --- |
