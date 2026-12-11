@@ -311,6 +311,35 @@ struct QueuedPresentationActionTests {
 		#expect(cancellations.value == 1)
 	}
 
+	@Test func dismissingInTheSameTurnCannotLeaveSheetWorkRunning() async {
+		let (updates, continuation) = AsyncStream<Void>.makeStream()
+		let completed = LockIsolated(false)
+		let id = UUID()
+		var initial = InteractionState()
+		initial.$toast.request(id: id, "Sheet")
+		initial.$toast.grant(id)
+		let store = Store(initialState: initial) {
+			EmptyReducer<InteractionState, InteractionAction>()
+				.queuedPresentation(\.$toast, action: \.toast) {
+					Reduce<String, String> { _, _ in
+						.run { _ in
+							for await _ in updates {
+								try Task.checkCancellation()
+								completed.setValue(true)
+							}
+						}
+					}
+				}
+		}
+		// A real store can process both actions before the async effect gets a turn.
+		let work = store.send(.toast(.presented(id: id, "Start")))
+		store.send(.toast(.dismiss(id: id)))
+		continuation.yield(())
+		continuation.finish()
+		await work.finish()
+		#expect(!completed.value)
+	}
+
 	@Test func reducerRoutesActionsOnlyForTheActiveIDAndCleansUpAfterTheOwner() throws {
 		let store = Store(initialState: InteractionState()) {
 			Reduce<InteractionState, InteractionAction> { state, action in

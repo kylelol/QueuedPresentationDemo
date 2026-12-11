@@ -86,10 +86,10 @@ extension Reducer {
 			if case let .presented(id, childAction) = action[case: route],
 			   let (grant, isNew) = state[keyPath: storage].sheetGrant(for: id) {
 				state[keyPath: storage].update(id: id) { destination in
-					childEffect = child.dependency(\.dismiss, grant.dismiss)
+					let effect = child.dependency(\.dismiss, grant.dismiss)
 						._reduce(into: &destination, action: childAction)
 						.map { path.embed(.presented(id: id, $0)) }
-						.cancellable(id: grant.effectID)
+					childEffect = grant.scope(effect)
 				}
 				if isNew { childEffect = .merge(grant.onDismiss { path.embed(.dismiss(id: id)) }, childEffect) }
 			}
@@ -113,6 +113,13 @@ final class QueuedSheetGrant: Sendable {
 	let effectID = UUID()
 	private let signal = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
 	private let isCurrent = LockIsolated(true)
+
+	func scope<Action>(_ effect: Effect<Action>) -> Effect<Action> {
+		// Register the subscription during Store.send. An async effect can otherwise
+		// register its cancellation ID after another action has already dismissed this sheet.
+		.publisher { _EffectPublisher(effect) }
+			.cancellable(id: effectID)
+	}
 
 	var dismiss: DismissEffect {
 		DismissEffect { [weak self] in
