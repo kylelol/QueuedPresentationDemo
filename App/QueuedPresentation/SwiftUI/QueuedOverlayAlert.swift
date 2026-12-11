@@ -1,15 +1,12 @@
 import SwiftUI
 
 extension View {
-	func queuedOverlayAlert<Input, Item, Action, Response, Card: View>(
-		item: QueuedPresentationState<Input, Item>, fileID: String = #fileID, line: UInt = #line,
-		response: @escaping (Action) -> Response,
+	func overlayAlert<Item, Action, Card: View>(
+		item: QueuedPresentationScope<Item, Action>, fileID: String = #fileID, line: UInt = #line,
 		@ViewBuilder content: @escaping (Item, @escaping (Action) -> Void, @escaping () -> Void) -> Card
 	) -> some View {
-		registerQueuedViews(item.entries, canRender: { $0.destination != nil }, fileID: fileID, line: line) { entry, grant in
-			if let value = entry.destination {
-				overlayAlertCard(content(value, { grant.respond(response($0)) }, grant.dismiss), grant: grant)
-			}
+		registerQueuedPresentation(item.entries, fileID: fileID, line: line) { value, grant in
+			overlayAlertCard(content(value, grant.respondToOwner, grant.dismiss), grant: grant)
 		}
 	}
 

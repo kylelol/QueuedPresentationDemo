@@ -65,6 +65,7 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 	struct Registration: Identifiable, Equatable {
 		let id: UUID
 		let ownerID: PresentationOwnerID
+		let responseCase: PartialCaseKeyPath<Intent.Response>?
 		let intent: Intent
 	}
 

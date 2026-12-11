@@ -42,8 +42,8 @@ For a changing prompt, keep the ID stable. When Chat receives more unread messag
 ChatView attaches two different declarations to its local state.
 
 ```swift
-.queuedAlert(store.$alert, response: StreamAlertResponse.chat)
-.queuedOverlayAlert(item: store.$unreadPrompt, response: StreamAlertResponse.unreadPrompt) { prompt, respond, dismiss in
+.alert($store.scope(\.$alert, action: \.alert))
+.overlayAlert(item: $store.scope(\.$unreadPrompt, action: \.unreadPrompt)) { prompt, respond, dismiss in
     UnreadMessagesCard(
         unreadCount: prompt.count,
         markAllRead: { respond(.markAllRead) },
@@ -52,9 +52,9 @@ ChatView attaches two different declarations to its local state.
 }
 ```
 
-Retry belongs to the native reconnect alert. Mark All Read belongs to the overlay. The adapter attaches the active grant ID to the typed response. The queue checks the grant, presentation kind, dismissal status, the intent’s `accepts` policy and whether the interaction already ran. An accepted response is recorded on the queue event. Chat’s registration extracts its own response case and delivers `.presented(id: id, action)` to the owner before terminal cleanup. Chat increments its retry counter or clears its unread count. Later only dismisses. The overlay releases its slot immediately. A mounted native alert retains the slot while closing. Its adapter yields once before reporting completion because SwiftUI can clear the alert binding before invoking its button action. [View](App/Demo/ChatView.swift) · [Policy](App/Demo/Presentation/StreamPresentationIntent.swift) · [Reducer declarations](App/Demo/ChatFeature.swift) · [Native alert](App/QueuedPresentation/SwiftUI/QueuedAlert.swift)
+Retry belongs to the native reconnect alert. Mark All Read belongs to the overlay. The adapter uses the response case registered by that occurrence’s reducer (such as `response: \.unreadPrompt`) to wrap the local button action for the room queue. The queue checks the grant, presentation kind, dismissal status, the intent’s `accepts` policy and whether the interaction already ran. An accepted response is recorded on the queue event. Chat’s registration extracts its own response case and delivers `.presented(id: id, action)` to the owner before terminal cleanup. Chat increments its retry counter or clears its unread count. Later only dismisses. The overlay releases its slot immediately. A mounted native alert retains the slot while closing. Its adapter yields once before reporting completion because SwiftUI can clear the alert binding before invoking its button action. [View](App/Demo/ChatView.swift) · [Policy](App/Demo/Presentation/StreamPresentationIntent.swift) · [Reducer declarations](App/Demo/ChatFeature.swift) · [Native alert](App/QueuedPresentation/SwiftUI/QueuedAlert.swift)
 
-For a custom toast, the passive modifier supplies the granted value and an occurrence-specific dismissal closure. The actionable overload also receives the feature’s `QueuedPresentationAction` sender and gives the custom badge a typed action closure. The badge can send its own button action for the displayed toast. [Toast adapter](App/QueuedPresentation/SwiftUI/QueuedToast.swift)
+For a custom toast, the passive modifier supplies the granted value and an occurrence-specific dismissal closure. The actionable overload gives the badge a typed action closure that sends through the store scoped to the displayed occurrence. The badge can send its own button action for the displayed toast. [Toast adapter](App/QueuedPresentation/SwiftUI/QueuedToast.swift)
 
 ## Scheduling and lifetime
 

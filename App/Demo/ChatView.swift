@@ -2,7 +2,7 @@ import ComposableArchitecture
 import SwiftUI
 
 struct ChatView: View {
-	let store: StoreOf<ChatFeature>
+	@Bindable var store: StoreOf<ChatFeature>
 
 	var body: some View {
 		VStack(alignment: .leading, spacing: 12) {
@@ -20,15 +20,15 @@ struct ChatView: View {
 			}
 			.font(.footnote.monospacedDigit())
 		}
-		.queuedAlert(store.$alert, response: StreamAlertResponse.chat)
-		.queuedOverlayAlert(item: store.$unreadPrompt, response: StreamAlertResponse.unreadPrompt) { prompt, respond, dismiss in
+		.alert($store.scope(\.$alert, action: \.alert))
+		.overlayAlert(item: $store.scope(\.$unreadPrompt, action: \.unreadPrompt)) { prompt, respond, dismiss in
 			UnreadMessagesCard(
 				unreadCount: prompt.count,
 				markAllRead: { respond(.markAllRead) },
 				later: dismiss
 			)
 		}
-		.queuedToast(store.$toast) { notice, _ in
+		.toast(item: $store.scope(\.$toast, action: \.toast)) { notice, _ in
 			DefaultToastBadge(message: notice.message)
 		}
 	}

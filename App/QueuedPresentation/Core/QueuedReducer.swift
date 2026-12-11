@@ -69,6 +69,7 @@ struct QueuedReducer<State, Action, Intent: QueuedPresentationIntent>: Reducer {
 			let value = state[keyPath: storage]
 			let owner = PresentationOwner<Action, Intent>(
 				id: .property(storage, instance: value.effectScope),
+				responseCase: response,
 				requests: value.entries.map { .init(id: $0.id, intent: intent(state, $0.request), source: $0.source) },
 				lifecycle: { route.embed(.lifecycle(id: $0, $1)) },
 				respond: { id, input in extract?.extract(from: input).map { route.embed(.presented(id: id, $0)) } }
@@ -89,12 +90,13 @@ indirect enum PresentationOwnerID: Hashable {
 /// Return actions exist only during reduction. Queue state keeps their owner's identity.
 struct PresentationOwner<Action, Intent: QueuedPresentationIntent> {
 	let id: PresentationOwnerID
+	let responseCase: PartialCaseKeyPath<Intent.Response>?
 	let requests: [PresentationQueueFeature<Intent>.Request]
 	let lifecycle: (UUID, QueuedPresentationLifecycle) -> Action
 	let respond: (UUID, Intent.Response) -> Action?
 
 	func map<Parent>(id: PresentationOwnerID, _ embed: @escaping (Action) -> Parent) -> PresentationOwner<Parent, Intent> {
-		.init(id: id, requests: requests,
+		.init(id: id, responseCase: responseCase, requests: requests,
 			  lifecycle: { embed(lifecycle($0, $1)) },
 			  respond: { respond($0, $1).map(embed) })
 	}

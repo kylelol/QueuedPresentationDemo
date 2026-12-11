@@ -154,6 +154,54 @@ struct MountedPresenterTests {
 		}
 	}
 
+	@Test func scopedToastButtonsAddressOnlyTheirDisplayedOccurrence() async throws {
+		@Bindable var store = Store(initialState: ToastRoomState()) {
+			WithPresentationQueue(state: \ToastRoomState.queue, action: \ToastRoomAction.Cases.queue) {
+				QueuedReducer<ToastRoomState, ToastRoomAction, StreamPresentationIntent> { state, action in
+					switch action {
+					case let .append(message): state.$toast.append(message)
+					case let .toast(.presented(id, .undo)): state.undone.append(id)
+					default: break
+					}
+					return .none
+				}
+				.queuedPresentation(\.$toast, action: \.toast, intent: { _, message in .activity(message) })
+			}
+		} withDependencies: {
+			$0.presentationClock = AnyClock(TestClock<Duration>())
+			$0.uuid = .incrementing
+		}
+		let queue = store.scope(state: \.queue, action: \.queue)
+		var undo: [String: () -> Void] = [:]
+		var close: [String: () -> Void] = [:]
+		let view = Text("Toasts")
+			.toast(item: $store.scope(\.$toast, action: \.toast)) { message, send, dismiss in
+				Text(message).onAppear {
+					undo[message] = { send(.undo) }
+					close[message] = dismiss
+				}
+			}
+			.queuedPresentationHost(queue)
+		store.send(.append("First"))
+		store.send(.append("Second"))
+		try await withWindow(view) { _ in
+			try await eventually { undo["First"] != nil && queue.displayedToasts.count == 1 }
+			let first = try #require(queue.activeToasts[.bottom]?.id)
+			undo["First"]?()
+			#expect(store.undone == [first])
+			close["First"]?()
+
+			try await eventually { undo["Second"] != nil && queue.displayedToasts.count == 1 }
+			let second = try #require(queue.activeToasts[.bottom]?.id)
+			undo["First"]?()
+			close["First"]?()
+			#expect(queue.activeToasts[.bottom]?.id == second && store.undone == [first])
+			undo["Second"]?()
+			#expect(store.undone == [first, second])
+			close["Second"]?()
+		}
+	}
+
 	@Test func differentToastChildrenReportTheirOwnSitesAndRenderOnlyTheirMatchingItems() async throws {
 		let queue = makeQueue()
 		queue.send(.command(.request(.chatSynced)))
@@ -189,6 +237,53 @@ struct MountedPresenterTests {
 			queue.send(.finished(top.id))
 			#expect(queue.activeToasts[.bottom]?.id == bottom.id)
 			queue.send(.finished(bottom.id))
+		}
+	}
+
+	@Test func scopedOverlayUpdatesItsContentAndRoutesOnlyTheCurrentButtons() async throws {
+		let stream = Store(initialState: StreamFeature.State()) { StreamFeature() } withDependencies: {
+			$0.presentationClock = AnyClock(TestClock<Duration>())
+			$0.uuid = .incrementing
+		}
+		@Bindable var chat = stream.scope(state: \.room.conversation.channel.chat, action: \.room.conversation.channel.chat)
+		let queue = stream.scope(state: \.queue, action: \.queue)
+		var visibleCount: Int?
+		var markRead: (() -> Void)?
+		var later: (() -> Void)?
+		chat.send(.messagesReceived(2))
+		let firstID = try #require(chat.$unreadPrompt.entries.first?.id)
+		#expect(queue.pending.first?.id == firstID && chat.unreadPrompt == nil)
+		let site: UInt = #line + 2
+		let view = Text("Chat")
+			.overlayAlert(item: $chat.scope(\.$unreadPrompt, action: \.unreadPrompt)) { prompt, respond, dismiss in
+				Text("\(prompt.count)").onChange(of: prompt.count, initial: true) { _, count in
+					visibleCount = count
+					markRead = { respond(.markAllRead) }
+					later = dismiss
+				}
+			}
+			.queuedPresentationHost(queue)
+		try await withWindow(view) { _ in
+			try await eventually { visibleCount == 2 }
+			chat.send(.messagesReceived(3))
+			try await eventually { visibleCount == 5 }
+			let attachment = try #require(queue.events.first { $0.phase == .presenterAttached })
+			#expect(attachment.modifierSite == .init(fileID: #fileID, line: site))
+			let firstButton = try #require(markRead)
+			let firstDismiss = try #require(later)
+			firstButton()
+			#expect(chat.unreadCount == 0 && queue.activeModal == nil)
+
+			chat.send(.messagesReceived(1))
+			try await eventually { visibleCount == 1 }
+			let nextID = try #require(queue.activeModal?.id)
+			firstButton()
+			firstDismiss()
+			#expect(queue.activeModal?.id == nextID && chat.unreadCount == 1)
+			#expect(queue.events.compactMap(\.response) == [.unreadPrompt(.markAllRead)])
+			let dismiss = try #require(later)
+			dismiss()
+			#expect(queue.activeModal == nil && chat.unreadCount == 1)
 		}
 	}
 
@@ -346,6 +441,21 @@ struct MountedPresenterTests {
 			#expect(queue.events.compactMap(\.response) == [.confirm])
 			queue.send(.finished(toast.id))
 		}
+	}
+
+	@ObservableState
+	fileprivate struct ToastRoomState {
+		var queue = StreamPresentationQueue.State()
+		@ObservationStateIgnored @QueuedPresentation var toast: String?
+		var undone: [UUID] = []
+	}
+
+	@CasePathable
+	fileprivate enum ToastRoomAction {
+		enum Button { case undo }
+		case append(String)
+		case toast(QueuedPresentationAction<Button>)
+		case queue(StreamPresentationQueue.Action)
 	}
 
 	@ObservableState

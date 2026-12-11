@@ -112,7 +112,7 @@ struct ExampleAction: View {
 
 extension StreamScreen {
 	struct ChannelView: View {
-		let store: StoreOf<ChannelFeature>
+		@Bindable var store: StoreOf<ChannelFeature>
 		@ScaledMetric(relativeTo: .subheadline) private var buttonWidth = 140.0
 
 		var body: some View {
@@ -125,13 +125,13 @@ extension StreamScreen {
 					toastButton("Queue bottom toast", icon: "arrow.down.to.line", edge: .bottom)
 				}
 			}
-			.queuedToast(store.$exampleToast) { toast, dismiss in
+			.toast(item: $store.scope(\.$exampleToast, action: \.exampleToast)) { toast, dismiss in
 				ActivityToast(message: toast.title, dismiss: dismiss)
 			}
-			.queuedToast(store.$toast) { message, _ in
+			.toast(item: $store.scope(\.$toast, action: \.toast)) { message, _ in
 				DefaultToastBadge(message: message)
 			}
-			.queuedToast(store.$activityToast) { message, dismiss in
+			.toast(item: $store.scope(\.$activityToast, action: \.activityToast)) { message, dismiss in
 				ActivityToast(message: message, dismiss: dismiss)
 			}
 		}

@@ -32,7 +32,7 @@ struct EditorRow: View {
 		.sheet(item: $store.scope(\.$draft, action: \.draft)) { draftStore in
 			EditorSheet(store: draftStore)
 		}
-		.queuedToast(store.$saveToast) { message, dismiss in
+		.toast(item: $store.scope(\.$saveToast, action: \.saveToast)) { message, dismiss in
 			StreamScreen.ActivityToast(message: message, dismiss: dismiss)
 		}
 	}

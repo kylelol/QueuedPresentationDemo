@@ -57,7 +57,7 @@ struct WithPresentationQueue<State, Action, Intent: QueuedPresentationIntent>: R
 		}
 		for owner in owners {
 			for request in owner.requests {
-				let registration = Queue.Registration(id: request.id, ownerID: owner.id, intent: request.intent)
+				let registration = Queue.Registration(id: request.id, ownerID: owner.id, responseCase: owner.responseCase, intent: request.intent)
 				guard queue.registrations[id: request.id] != registration else { continue }
 				effects.append(scheduler.submit(request.intent, id: request.id, source: request.source, in: &queue).map(route.embed))
 				if queue.isGranted(request.id) || queue.pending.contains(where: { $0.id == request.id }) {

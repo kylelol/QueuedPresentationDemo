@@ -30,6 +30,20 @@ Each room starts idle. Under **Try toasts**, tap **Queue top toast** twice, then
 
 Each toast slides and fades from its edge, or fades in place with Reduce Motion. The child can supply any badge view. The overlay likewise supplies its card, two actions and accessibility labels. [Toast declarations](App/Demo/StreamScreen.swift) · [Unmounted child](App/Demo/Editor/UnmountedChildDemo.swift) · [Unread card](App/Demo/UnreadMessagesCard.swift)
 
+Each child view uses `@Bindable var store` and scopes the presentation it owns. Chat’s three modifiers show the native alert, the custom unread card, and a top toast:
+
+```swift
+.alert($store.scope(\.$alert, action: \.alert))
+.overlayAlert(item: $store.scope(\.$unreadPrompt, action: \.unreadPrompt)) { prompt, respond, dismiss in
+    UnreadMessagesCard(unreadCount: prompt.count, markAllRead: { respond(.markAllRead) }, later: dismiss)
+}
+.toast(item: $store.scope(\.$toast, action: \.toast)) { notice, _ in
+    DefaultToastBadge(message: notice.message)
+}
+```
+
+The alert button’s response case is declared once in the owning reducer. [Chat view](App/Demo/ChatView.swift) · [Chat reducer](App/Demo/ChatFeature.swift)
+
 ## See a request before it appears
 
 Tap **Queue player sheet** and tap **Disconnect chat**. The sheet shows **Chat alert request · Requested** and **Chat alert destination · None**. Chat has already supplied its alert and buttons. `chat.alert` stays `nil` until the queue grants it. Tap **Close player details**, then **Retry** on the alert. **Retry actions received** increments in Chat. Repeat with **Reconnect chat** before closing the sheet to withdraw a waiting alert. [Chat reducer](App/Demo/ChatFeature.swift) · [Sheet readout](App/Demo/PlayerDetailsView.swift)

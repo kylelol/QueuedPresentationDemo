@@ -2,28 +2,24 @@ import ComposableArchitecture
 import SwiftUI
 
 extension View {
-	func queuedToast<Request, Destination, Badge: View>(
-		_ presentation: QueuedPresentationState<Request, Destination>, fileID: String = #fileID, line: UInt = #line,
+	func toast<Destination, Action, Badge: View>(
+		item: QueuedPresentationScope<Destination, Action>, fileID: String = #fileID, line: UInt = #line,
 		@ViewBuilder content: @escaping (Destination, @escaping () -> Void) -> Badge
 	) -> some View {
-		queuedToast(presentation, action: { (_: QueuedPresentationAction<Never>) in }, fileID: fileID, line: line) {
-			destination, _, dismiss in content(destination, dismiss)
+		registerQueuedPresentation(item.entries, fileID: fileID, line: line) { value, grant in
+			content(value, grant.finish)
 		}
 	}
 
-	func queuedToast<Request, Destination, Action, Badge: View>(
-		_ presentation: QueuedPresentationState<Request, Destination>,
-		action send: @escaping (QueuedPresentationAction<Action>) -> Void,
-		fileID: String = #fileID, line: UInt = #line,
+	func toast<Destination, Action, Badge: View>(
+		item: QueuedPresentationScope<Destination, Action>, fileID: String = #fileID, line: UInt = #line,
 		@ViewBuilder content: @escaping (Destination, @escaping (Action) -> Void, @escaping () -> Void) -> Badge
 	) -> some View {
-		registerQueuedViews(presentation.entries, canRender: { $0.destination != nil }, fileID: fileID, line: line) { entry, grant in
-			if let destination = entry.destination {
-				content(destination, { action in
-					guard grant.isDisplayed() else { return }
-					send(.presented(id: grant.id, action))
-				}, { grant.finish() })
-			}
+		registerQueuedPresentation(item.entries, fileID: fileID, line: line) { value, grant in
+			content(value, { action in
+				guard grant.isDisplayed() else { return }
+				item.store(grant.id)?.send(action)
+			}, grant.finish)
 		}
 	}
 
