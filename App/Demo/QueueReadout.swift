@@ -10,6 +10,7 @@ struct QueueReadout: View {
 				LabeledContent("Top toast", value: store.activeToasts[.top]?.intent.title ?? "None")
 				LabeledContent("Bottom toast", value: store.activeToasts[.bottom]?.intent.title ?? "None")
 				LabeledContent("Sheet or alert", value: store.activeModal?.intent.title ?? "None")
+				LabeledContent("Room header", value: store.activeInline[StreamPresentationIntent.roomHeaderSlot]?.intent.title ?? "None")
 				LabeledContent("Waiting", value: "\(store.pending.count)")
 				if !store.pending.isEmpty {
 					let titles = store.pending.prefix(3).map(\.intent.title).joined(separator: ", ")

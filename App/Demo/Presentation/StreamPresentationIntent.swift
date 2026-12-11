@@ -12,6 +12,9 @@ enum StreamPresentationIntent: Equatable, Sendable {
 	case activity(String)
 	case exampleToast(ChannelFeature.ExampleToast)
 	case edit(EditorOwner)
+	case headerNotice(RoomHeaderFeature.Notice)
+
+	static let roomHeaderSlot = "roomHeader"
 
 	var coalesces: Bool {
 		switch self {
@@ -30,6 +33,7 @@ enum StreamPresentationIntent: Equatable, Sendable {
 		case let .activity(message): message
 		case let .exampleToast(toast): toast.title
 		case let .edit(owner): owner.name
+		case let .headerNotice(notice): notice.title
 		}
 	}
 }
@@ -47,17 +51,19 @@ extension StreamPresentationIntent: QueuedPresentationIntent {
 		case .chatSynced: .toast(.top)
 		case let .exampleToast(toast): .toast(toast.placement)
 		case .messagePinned, .activity: .toast(.bottom)
+		case .headerNotice: .inline(Self.roomHeaderSlot)
 		}
 	}
 
 	var priority: QueuedPresentationPriority {
 		switch self {
-		case .playerNeedsAttention, .reconnectChat: .high
+		case .playerNeedsAttention, .reconnectChat, .headerNotice(.mention): .high
 		default: .normal
 		}
 	}
 
 	var interruptsVisibleToasts: Bool { self == .playerNeedsAttention }
+	var expiresWhilePending: Bool { self != .headerNotice(.offline) }
 
 	func supersedes(_ other: Self) -> Bool {
 		self == .playerNeedsAttention && other == .playerDetails

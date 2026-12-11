@@ -9,6 +9,7 @@ struct StreamScreen: View {
 			ScrollView {
 				// All example owners stay mounted while scrolling, except the explicit mount demo.
 				VStack(alignment: .leading, spacing: 18) {
+					RoomHeaderView(title: store.title, store: store.scope(state: \.header, action: \.header))
 					ChannelView(store: store.scope(state: \.room.conversation.channel, action: \.room.conversation.channel))
 					QueueReadout(store: store.scope(state: \.queue, action: \.queue))
 					ExampleSection("Guided examples") {

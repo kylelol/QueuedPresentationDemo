@@ -1,6 +1,6 @@
 # Queued Presentations for TCA
 
-Let SwiftUI features share a presentation queue. A feature requests a sheet, alert, toast, or custom overlay from its reducer and supplies the content in its own view. The screen decides which request can appear next.
+Let SwiftUI features share a presentation queue. A feature requests a sheet, alert, toast, custom overlay, or inline message from its reducer and supplies the content in its own view. The screen decides which request can appear next.
 
 For example, three downloads can finish while a sheet is open. The downloads feature can request a toast for each file as it finishes. Once the sheet closes, the three toasts appear in order. The feature never needs to ask what else is on screen.
 
@@ -144,10 +144,36 @@ struct LibraryView: View {
 
 Give each tab or page its own queue state and host when it needs independent scheduling. Within a queue, eligible high-priority requests go first, and eligible requests of equal priority keep their arrival order. A pending request whose child view has yet to mount can wait while other requests present. If the child mounts before expiry, its request competes at its original priority and position.
 
+## Display a queued value inside an existing view
+
+Attach `.queuedInline(item:)` to a view that stays mounted while the slot is empty. Its closure receives the original view and an optional item. Compose them wherever the value belongs in your layout. The item supplies the granted value, a typed `send` closure and a `dismiss()` closure for that turn.
+
+Attach one mounted modifier per scoped property. If the message view has its own `@State` or `.task`, put `.id(item.id)` on that message view to give each turn its own lifetime, even when consecutive messages carry the same value.
+
+```swift
+Text("Room")
+    .queuedInline(item: $store.scope(\.$notice, action: \.notice)) { title, item in
+        VStack(alignment: .leading) {
+            title
+            if let item {
+                Text(item.value.title)
+                if item.value == .mention {
+                    Button("Mark read") { item.send(.acknowledge) }
+                }
+            }
+        }
+    }
+```
+
+The feature declares `.inline(\.$notice, action: \.notice, intent: { _, notice in .headerNotice(notice) })`. Its intent maps to `.inline("roomHeader")`. That name identifies one location within the screen’s queue. A ready high-priority request can interrupt a normal request there. Equal-priority messages keep their order. To display a second independent inline location, give it its own property, modifier and slot name. Other named locations, toast edges and the modal slot can remain active alongside the header.
+
+The demo sets `expiresWhilePending` to `false` for the offline condition and withdraws the request on reconnect. When the urgent mention ends, the offline message returns only if that request still exists. The host discovers the mounted modifier and the modifier renders the grant locally. [Room header feature](App/Demo/RoomHeaderFeature.swift) · [Header view](App/Demo/RoomHeaderView.swift) · [Screen policy](App/Demo/Presentation/StreamPresentationIntent.swift)
+
 ## Choose a presentation
 
 | To present | Declare in the reducer | Attach in the child view |
 | --- | --- | --- |
+| Inline content | `.inline` with your model and a named slot in the intent policy | `.queuedInline(item:)` transforms the attached view using the current item. |
 | Toast | `.toast` with your message or model | `.toast(item:)` builds a custom badge. It receives the value and a dismiss closure, plus a typed action closure for an interactive toast. |
 | Sheet | `.sheet` with the destination state, action, and reducer | `.sheet(item:)` gives the content a scoped destination store. Buttons send ordinary destination actions. |
 | Native alert | `.alert` with TCA’s `AlertState<ButtonAction>` | `.alert($store.scope(...))` renders the title, message, and buttons from state. |

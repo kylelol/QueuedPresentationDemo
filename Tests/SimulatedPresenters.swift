@@ -6,6 +6,7 @@ extension StreamFeature.State {
 	var simulatedPresenterIDs: Set<UUID> {
 		let channel = room.conversation.channel
 		var ids = Set(player.$details.entries.map(\.id))
+		ids.formUnion(header.$notice.entries.map(\.id))
 		ids.formUnion(channel.chat.$alert.entries.map(\.id))
 		ids.formUnion(channel.chat.$unreadPrompt.entries.map(\.id))
 		ids.formUnion(channel.chat.$toast.entries.map(\.id))

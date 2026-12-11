@@ -8,6 +8,7 @@ struct PresentationQueueTests {
 	typealias Queue = StreamPresentationQueue
 	typealias Request = Queue.Request
 	typealias Event = Queue.Event
+	private static let fixtureGrantID = UUID()
 	private typealias SchedulerStore = TestStore<Queue.State, SchedulerAction>
 
 	@CasePathable enum SchedulerAction: Equatable {
@@ -591,6 +592,7 @@ struct PresentationQueueTests {
 		} withDependencies: {
 			$0.presentationClock = AnyClock(clock)
 			$0[QueueAnalytics<StreamPresentationIntent>.self] = .init(record: record)
+			$0.uuid = .constant(Self.fixtureGrantID)
 		}
 	}
 
@@ -601,6 +603,7 @@ struct PresentationQueueTests {
 			switch request.kind {
 			case .alert, .overlayAlert, .sheet: $0.activeModal = request
 			case let .toast(edge): $0.activeToasts[edge] = request
+			case let .inline(slot): $0.inlineGrants[slot] = .init(id: Self.fixtureGrantID, request: request)
 			}
 			$0.events += [Event(request: request, phase: .requested), Event(request: request, phase: .granted)]
 		}
@@ -624,6 +627,7 @@ struct PresentationQueueTests {
 				$0.activeModal = nil
 				$0.modalDismissal = nil
 			case let .toast(edge): $0.activeToasts[edge] = nil
+			case let .inline(slot): $0.inlineGrants[slot] = nil
 			}
 			$0.events.append(Event(request: request, phase: .finished))
 			for grant in next {
@@ -631,6 +635,7 @@ struct PresentationQueueTests {
 				switch grant.kind {
 				case .alert, .overlayAlert, .sheet: $0.activeModal = grant
 				case let .toast(edge): $0.activeToasts[edge] = grant
+				case let .inline(slot): $0.inlineGrants[slot] = .init(id: Self.fixtureGrantID, request: grant)
 				}
 				$0.events.append(Event(request: grant, phase: .granted))
 			}
@@ -648,6 +653,7 @@ private extension StreamPresentationQueue.Request {
 		case .overlayAlert: .reviewUnreadMessages
 		case .toast(.top): .chatSynced
 		case .toast(.bottom): .messagePinned
+		case let .inline(slot): .activity(slot)
 		}
 		self.init(id: id, intent: intent, kind: kind, priority: priority,
 				  interruptsVisibleToasts: interruptsVisibleToasts, source: PresentationSource())

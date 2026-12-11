@@ -8,6 +8,7 @@ struct StreamFeature {
 	struct State: Identifiable, Equatable {
 		var id: UUID { queue.queueID }
 		var title = "Stream room"
+		var header = RoomHeaderFeature.State()
 		var player = PlayerFeature.State()
 		var room = RoomFeature.State()
 		var queue = StreamPresentationQueue.State()
@@ -20,6 +21,7 @@ struct StreamFeature {
 	}
 
 	enum Action {
+		case header(RoomHeaderFeature.Action)
 		case player(PlayerFeature.Action)
 		case room(RoomFeature.Action)
 		case queue(StreamPresentationQueue.Action)
@@ -40,6 +42,7 @@ struct StreamFeature {
 
 	static var presentations: StreamPresentations<Self> {
 		.init(
+			.scope(state: \.header, action: \.header) { RoomHeaderFeature() },
 			.scope(state: \.player, action: \.player) { PlayerFeature() },
 			.scope(state: \.room, action: \.room) { RoomFeature() },
 			.forEach(\.editors, action: \.editors) { EditorFeature() }

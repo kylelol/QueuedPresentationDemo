@@ -1,6 +1,6 @@
 # Queued presentation demo
 
-A child feature asks to present something. Its screen’s queue decides when it can appear. The child supplies the SwiftUI view and handles button taps in its own reducer. Player sheets, editor drafts, native alerts, overlay alerts and toasts all follow this pattern.
+A child feature asks to present something. Its screen’s queue decides when it can appear. The child supplies the SwiftUI view and handles button taps in its own reducer. The room’s inline header messages, player sheets, editor drafts, native alerts, overlay alerts and toasts all follow this pattern.
 
 Open [QueuedPresentationDemo.xcodeproj](QueuedPresentationDemo.xcodeproj), select the **QueuedPresentationDemo** scheme and an iPhone simulator, then press **⌘R** to run or **⌘U** to test. The sample targets iOS 18 and uses TCA 1.26.2.
 
@@ -10,10 +10,14 @@ Open [QueuedPresentationDemo.xcodeproj](QueuedPresentationDemo.xcodeproj), selec
 | --- | --- |
 | [Core](App/QueuedPresentation/Core) | The app-local `@QueuedPresentation` property wrapper, its projected request entries, `QueuedPresentationAction` and the reducer declarations that connect a child to its queue. |
 | [Queue](App/QueuedPresentation/Queue) | The generic TCA queue, the intent policy it accepts, scheduling, timers, diagnostics and the screen’s `.presentationQueue` reducer modifier. |
-| [SwiftUI](App/QueuedPresentation/SwiftUI) | The screen host and the child modifiers for sheets, native alerts, toasts and custom overlay alerts. |
+| [SwiftUI](App/QueuedPresentation/SwiftUI) | The screen host and the child modifiers for inline content, sheets, native alerts, toasts and custom overlay alerts. |
 | [Demo integration](App/Demo/Presentation) | The stream’s intent policy and typed alert responses. |
 
 All four folders compile into the app target. For an end-to-end trace and a checklist for wiring a new feature, see the [handoff](HANDOFF.md).
+
+## Try the inline room header
+
+At the top of Room A, tap **Go offline**, then **Show urgent mention**. The header changes from **You’re offline** to **You were mentioned**. **Mark read** acknowledges that mention in the header feature and restores the offline message. Repeat **Show urgent mention**, tap **Reconnect** while the mention is showing, then **Mark read**. The room title stays in place and the message area clears. [Header controls](App/Demo/RoomHeaderView.swift) · [Requests and button action](App/Demo/RoomHeaderFeature.swift)
 
 ## Try the examples
 

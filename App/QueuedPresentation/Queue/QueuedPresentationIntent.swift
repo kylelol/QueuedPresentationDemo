@@ -8,6 +8,7 @@ protocol QueuedPresentationIntent: Equatable, Sendable {
 	var priority: QueuedPresentationPriority { get }
 	var coalesces: Bool { get }
 	var interruptsVisibleToasts: Bool { get }
+	var expiresWhilePending: Bool { get }
 	func supersedes(_ other: Self) -> Bool
 	func accepts(_ response: Response) -> Bool
 }
@@ -16,6 +17,7 @@ extension QueuedPresentationIntent {
 	var priority: QueuedPresentationPriority { .normal }
 	var coalesces: Bool { true }
 	var interruptsVisibleToasts: Bool { false }
+	var expiresWhilePending: Bool { true }
 	func supersedes(_ other: Self) -> Bool { false }
 	func accepts(_ response: Response) -> Bool { false }
 }
@@ -25,13 +27,14 @@ enum QueuedPresentationPriority: Sendable { case normal, high }
 enum ToastPlacement: String, Hashable, Sendable { case top, bottom }
 
 enum QueuedPresentationKind: Equatable, Sendable {
-	case sheet, alert, overlayAlert, toast(ToastPlacement)
+	case sheet, alert, overlayAlert, toast(ToastPlacement), inline(String)
 
 	var label: String {
 		switch self {
 		case .sheet: "sheet"
 		case .alert: "alert"
 		case .overlayAlert: "overlay alert"
+		case let .inline(slot): "inline · \(slot)"
 		case let .toast(edge): "\(edge.rawValue) toast"
 		}
 	}

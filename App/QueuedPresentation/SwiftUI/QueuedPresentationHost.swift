@@ -4,7 +4,7 @@ import SwiftUI
 struct QueuedViewDeclaration {
 	let site: PresentationSource
 	let canRender: Bool
-	let render: @MainActor (PresentationGrant) -> AnyView
+	let render: (@MainActor (PresentationGrant) -> AnyView)?
 }
 
 private struct QueuedViewsKey: PreferenceKey {
@@ -39,7 +39,11 @@ extension View {
 				AnyView(render(item, grant))
 			}
 		}
-		return transformPreference(QueuedViewsKey.self) { declarations in
+		return advertiseQueuedViews(additions)
+	}
+
+	func advertiseQueuedViews(_ additions: [UUID: QueuedViewDeclaration]) -> some View {
+		transformPreference(QueuedViewsKey.self) { declarations in
 			declarations.merge(additions, uniquingKeysWith: { first, _ in first })
 		}
 	}
@@ -53,6 +57,7 @@ private struct QueuedPresentationHost<Intent: QueuedPresentationIntent>: ViewMod
 
 	func body(content: Content) -> some View {
 		content
+			.environment(\.inlinePresentationHost, isSelected ? InlinePresentationHost(queue) : nil)
 			.accessibilityHidden(isSelected && visibleOverlayID != nil && visibleOverlayID == queue.activeModal?.id)
 			.overlayPreferenceValue(QueuedViewsKey.self) { declarations in
 				let presenterIDs: Set<UUID> = isSelected ? Set(declarations.keys) : []
@@ -100,8 +105,8 @@ private struct QueuedModalSlot<Intent: QueuedPresentationIntent>: View {
 	@State private var mountedNative: QueuedViewDeclaration?
 
 	var body: some View {
-		if let view = declaration.flatMap({ $0.canRender ? $0 : nil }) ?? mountedNative {
-			view.render(PresentationGrant(queue, id: grant.id))
+		if let view = declaration.flatMap({ $0.canRender ? $0 : nil }) ?? mountedNative, let render = view.render {
+			render(PresentationGrant(queue, id: grant.id))
 				.onAppear {
 					if grant.kind == .overlayAlert {
 						visibleOverlayID = grant.id

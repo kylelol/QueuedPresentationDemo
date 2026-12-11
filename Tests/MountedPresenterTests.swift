@@ -7,6 +7,71 @@ import UIKit
 @MainActor
 @Suite(.serialized)
 struct MountedPresenterTests {
+	@Test func inlineModifierUsesTheAnchorsLayoutAndRejectsCallbacksFromAnEarlierGrant() async throws {
+		let stream = Store(initialState: StreamFeature.State()) { StreamFeature() } withDependencies: {
+			$0.uuid = .incrementing
+			$0.presentationClock = AnyClock(TestClock<Duration>())
+		}
+		let queue = stream.scope(state: \.queue, action: \.queue)
+		@Bindable var header = stream.scope(state: \.header, action: \.header)
+		let mount = MountState()
+		var offlineDismissals: [() -> Void] = []
+		var acknowledgements: [() -> Void] = []
+		var directions: [LayoutDirection] = []
+		let site: UInt = #line + 2
+		let anchor = Text("Room")
+			.queuedInline(item: $header.scope(\.$notice, action: \.notice)) { title, item in
+				VStack {
+					title
+					if let item {
+						InlineLocationProbe { direction in
+							directions.append(direction)
+							switch item.value {
+							case .offline: offlineDismissals.append(item.dismiss)
+							case .mention: acknowledgements.append { item.send(.acknowledge) }
+							}
+						}
+						.id(item.id)
+					}
+				}
+			}
+			.environment(\.layoutDirection, .rightToLeft)
+		let view = OptionalChild(state: mount, child: anchor)
+			.queuedPresentationHost(queue)
+			.environment(\.layoutDirection, .leftToRight)
+
+		header.send(.connectionChanged(isOnline: false))
+		let offline = try #require(queue.pending.first?.id)
+		try await withWindow(view) { _ in
+			#expect(header.notice == nil)
+			mount.includeChild = true
+			try await eventually { offlineDismissals.count == 1 && queue.events.contains { $0.phase == .appeared && $0.request.id == offline } }
+			#expect(queue.events.contains { $0.phase == .presenterAttached && $0.modifierSite == .init(fileID: #fileID, line: site) })
+			header.send(.mentionReceived)
+			try await eventually { acknowledgements.count == 1 }
+			header.send(.mentionReceived)
+			let secondMention = try #require(header.$notice.entries.last?.id)
+			try await eventually { queue.availablePresenterIDs.contains(secondMention) }
+			acknowledgements[0]()
+			try await eventually { acknowledgements.count == 2 }
+			acknowledgements[0]()
+			#expect(header.notice == .mention && header.mentionsRead == 1)
+			acknowledgements[1]()
+			try await eventually { offlineDismissals.count == 2 }
+			offlineDismissals[0]()
+			#expect(header.notice == .offline && header.mentionsRead == 2)
+			#expect(directions == [.rightToLeft, .rightToLeft, .rightToLeft, .rightToLeft])
+			offlineDismissals[1]()
+			try await eventually { !header.$notice.hasRequest && queue.activeInline.isEmpty }
+		}
+	}
+
+	private struct InlineLocationProbe: View {
+		@Environment(\.layoutDirection) var direction
+		let appeared: (LayoutDirection) -> Void
+		var body: some View { Text("Inline").onAppear { appeared(direction) } }
+	}
+
 	@Test func absentSheetOwnerYieldsToAReadyToastThenPresentsAndRetainsItsNativeDismissalSlot() async throws {
 		let queue = makeQueue()
 		let requestLine: UInt = #line + 1

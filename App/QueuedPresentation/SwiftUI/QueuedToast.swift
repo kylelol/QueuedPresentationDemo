@@ -52,8 +52,8 @@ struct ToastLane<Intent: QueuedPresentationIntent>: View {
 		Color.clear
 			.allowsHitTesting(false)
 			.overlay(alignment: placement == .top ? .top : .bottom) {
-				if let grant, let view, view.canRender {
-					view.render(PresentationGrant(queue, id: grant.id))
+				if let grant, let view, view.canRender, let render = view.render {
+					render(PresentationGrant(queue, id: grant.id))
 						.padding(.horizontal)
 						.padding(.vertical, 12)
 						.onAppear {

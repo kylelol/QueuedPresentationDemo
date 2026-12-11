@@ -86,6 +86,21 @@ struct PresentationDeclarations<Feature: Reducer, Intent: QueuedPresentationInte
 }
 
 extension PresentationDeclarations where Action: CasePathable {
+	static func inline<Value, LocalAction>(
+		_ storage: WritableKeyPath<State, QueuedPresentation<Value>>,
+		action: CaseKeyPath<Action, QueuedPresentationAction<LocalAction>>,
+		intent: @escaping (State, Value) -> Intent
+	) -> Self {
+		presentation(storage, action: action, intent: intent, makeDestination: { $0 })
+	}
+
+	static func inline<Value, LocalAction>(
+		_ storage: WritableKeyPath<State, QueuedPresentation<Value>>,
+		action: CaseKeyPath<Action, QueuedPresentationAction<LocalAction>>, intent: Intent
+	) -> Self {
+		inline(storage, action: action, intent: { _, _ in intent })
+	}
+
 	static func toast<Value, LocalAction>(
 		_ storage: WritableKeyPath<State, QueuedPresentation<Value>>,
 		action: CaseKeyPath<Action, QueuedPresentationAction<LocalAction>>,

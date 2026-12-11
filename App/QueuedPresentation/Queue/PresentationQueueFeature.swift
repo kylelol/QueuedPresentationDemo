@@ -30,6 +30,13 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 		}
 	}
 
+	/// A request can win its slot more than once. Each turn has its own callback identity.
+	struct InlineGrant: Equatable {
+		let id: UUID
+		let request: Request
+		var appeared = false
+	}
+
 	struct Event: Equatable, Sendable {
 		enum Phase: String, Sendable {
 			case requested, granted, deferred, finished, withdrawn, expired, cancelled, escalated, coalesced, interacted
@@ -89,6 +96,13 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 		var dismissingModalID: UUID? { modalDismissal == nil ? nil : activeModal?.id }
 		var displayedToasts: Set<UUID> = []
 		var activeToasts: [Placement: Request] = [:]
+		var inlineGrants: [String: InlineGrant] = [:]
+		var activeInline: [String: Request] { inlineGrants.mapValues(\.request) }
+
+		func inlineGrantID(for requestID: UUID) -> UUID? {
+			inlineGrants.values.first { $0.request.id == requestID }?.id
+		}
+
 		var pending: [Request] = []
 		// This visit’s event history is also its ledger of consumed attempt IDs.
 		var events: [Event] = []
@@ -103,12 +117,12 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 
 		fileprivate func granted(where matches: (Request) -> Bool) -> Request? {
 			if let modal = activeModal, modal.id != dismissingModalID, matches(modal) { return modal }
-			return activeToasts.values.first(where: matches)
+			return activeToasts.values.first(where: matches) ?? inlineGrants.values.first { matches($0.request) }?.request
 		}
 
 		func grantedRequest(_ id: UUID) -> Request? {
 			if let activeModal, activeModal.id == id { return activeModal }
-			return activeToasts.values.first { $0.id == id }
+			return activeToasts.values.first { $0.id == id } ?? inlineGrants.values.first { $0.request.id == id }?.request
 		}
 
 		func isGranted(_ id: UUID) -> Bool {
@@ -122,21 +136,56 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 				modalDismissal = nil
 				return modal
 			}
+			if let slot = inlineGrants.first(where: { $0.value.request.id == id })?.key {
+				return inlineGrants.removeValue(forKey: slot)?.request
+			}
 			guard let edge = activeToasts.first(where: { $0.value.id == id })?.key else { return nil }
 			return activeToasts.removeValue(forKey: edge)
 		}
 
-		fileprivate mutating func admitPending() -> [Event] {
-			guard visibility == .selected, activeModal == nil, !pending.isEmpty else { return [] }
+		/// Put deferred occurrences back at their original arrival positions. A new submission
+		/// may already be pending while its requested event is still being recorded.
+		fileprivate mutating func restorePending(_ deferred: [Request]) {
+			guard !deferred.isEmpty else { return }
+			var waiting = Dictionary(uniqueKeysWithValues: (pending + deferred).map { ($0.id, $0) })
+			let original = events.compactMap { $0.phase == .requested ? waiting.removeValue(forKey: $0.request.id) : nil }
+			pending = original + pending.filter { waiting[$0.id] != nil }
+		}
+
+		fileprivate mutating func deferInlineRequests() -> [Request] {
+			guard !inlineGrants.isEmpty else { return [] }
+			let urgentSlots = Set(pending.compactMap { request -> String? in
+				guard visibility == .selected, request.priority == .high, availablePresenterIDs.contains(request.id),
+					  case let .inline(slot) = request.kind else { return nil }
+				return slot
+			})
+			// Sorting keeps lifecycle delivery deterministic when several presenters unmount together.
+			return inlineGrants.keys.sorted().compactMap { slot in
+				guard let request = inlineGrants[slot]?.request,
+					  !availablePresenterIDs.contains(request.id) || (request.priority == .normal && urgentSlots.contains(slot))
+				else { return nil }
+				return inlineGrants.removeValue(forKey: slot)?.request
+			}
+		}
+
+		fileprivate mutating func admitPending(makeGrantID: () -> UUID) -> [Event] {
+			guard visibility == .selected, !pending.isEmpty else { return [] }
 			var transitions: [Event] = []
+			var canAdmitModalOrToast = activeModal == nil
+			var grantedToast = false
 			// Pending retains arrival order. Skip occupied edges within each priority.
 			// The first pending modal takes precedence over candidates behind it.
-			admission: for priority in [Priority.high, .normal] {
+			for priority in [Priority.high, .normal] {
 				for request in pending where request.priority == priority && availablePresenterIDs.contains(request.id) {
 					switch request.kind {
+					case let .inline(slot):
+						guard inlineGrants[slot] == nil else { continue }
+						inlineGrants[slot] = InlineGrant(id: makeGrantID(), request: request)
+						transitions.append(Event(request: request, phase: .granted))
 					case .sheet, .alert, .overlayAlert:
+						guard canAdmitModalOrToast else { continue }
 						// A toast admitted earlier in this pass gets a chance to display.
-						if request.interruptsVisibleToasts && transitions.isEmpty {
+						if request.interruptsVisibleToasts && !grantedToast {
 							for edge in [Placement.top, .bottom] {
 								if let toast = activeToasts.removeValue(forKey: edge) {
 									transitions.append(Event(request: toast, phase: .cancelled))
@@ -147,9 +196,10 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 							activeModal = request
 							transitions.append(Event(request: request, phase: .granted))
 						}
-						break admission
+						canAdmitModalOrToast = false
 					case let .toast(edge):
-						if activeToasts[edge] == nil {
+						if canAdmitModalOrToast && activeToasts[edge] == nil {
+							grantedToast = true
 							activeToasts[edge] = request
 							transitions.append(Event(request: request, phase: .granted))
 						}
@@ -169,6 +219,7 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 		case resumeAdmissions, endVisit
 		case presentersChanged(Set<UUID>)
 		case toastAppeared(UUID), toastTimedOut(UUID)
+		case inlineAppeared(id: UUID, grantID: UUID, site: PresentationSource)
 		case modalPresenterMounted(UUID), modalAppeared(UUID)
 		case presenterAttached(UUID, at: PresentationSource)
 		case dismissModal(UUID)
@@ -240,6 +291,13 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 				guard state.displayedToasts.contains(id), let request = state.release(id) else { return .none }
 				return schedule(after: Event(request: request, phase: .timedOut), in: &state)
 
+			case let .inlineAppeared(id, grantID, site):
+				guard let (slot, grant) = state.inlineGrants.first(where: { $0.value.request.id == id }),
+					  grant.id == grantID, !grant.appeared else { return .none }
+				state.inlineGrants[slot]?.appeared = true
+				return record([Event(request: grant.request, phase: .presenterAttached, modifierSite: site),
+							   Event(request: grant.request, phase: .appeared)], in: &state)
+
 			case let .modalPresenterMounted(id):
 				if state.activeModal?.id == id { state.mountedModalID = id }
 				return .none
@@ -275,6 +333,7 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 				return schedule(after: Event(request: request, phase: wasWithdrawn ? .withdrawn : .finished), in: &state)
 
 			case let .expired(id):
+				guard state.deadlines[id] != nil else { return .none }
 				return removePending(id, phase: .expired, in: &state)
 			}
 		}
@@ -340,9 +399,9 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 		}
 		state.pending.append(request)
 		let deadline = clock.now.advanced(by: Self.pendingLifetime)
-		state.deadlines[request.id] = deadline
+		if request.intent.expiresWhilePending { state.deadlines[request.id] = deadline }
 		let admission = schedule(recording: earlier + [Event(request: request, phase: .requested)], in: &state)
-		guard !state.isGranted(request.id) else { return admission }
+		guard request.intent.expiresWhilePending, !state.isGranted(request.id) else { return admission }
 		return .merge(admission, expiryEffect(for: request.id, deadline: deadline, queueID: state.queueID))
 	}
 
@@ -374,20 +433,8 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 			_ = state.release(toast.id)
 		}
 
-		var effects: [Effect<Action>] = []
-		if !deferred.isEmpty {
-			// A declaration can disappear between grant and display. Restore original FIFO positions.
-			let waiting = Dictionary(uniqueKeysWithValues: (state.pending + deferred).map { ($0.id, $0) })
-			state.pending = state.events.compactMap { $0.phase == .requested ? waiting[$0.request.id] : nil }
-			for request in deferred {
-				if let deadline = state.deadlines[request.id], clock.now < deadline {
-					effects.append(expiryEffect(for: request.id, deadline: deadline, queueID: state.queueID))
-				}
-			}
-		}
-		let changes = completed + deferred.map { Event(request: $0, phase: .deferred) }
-		effects.append(schedule(recording: changes, in: &state))
-		return .merge(effects)
+		state.restorePending(deferred)
+		return schedule(recording: completed + deferred.map { Event(request: $0, phase: .deferred) }, in: &state)
 	}
 
 	private func schedule(after event: Event? = nil, in state: inout State) -> Effect<Action> {
@@ -407,7 +454,14 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 	}
 
 	private func schedule(recording initial: [Event], in state: inout State) -> Effect<Action> {
-		let events = initial + takeExpired(in: &state) + state.admitPending()
+		var events = initial + takeExpired(in: &state)
+		let deferred = state.deferInlineRequests()
+		if !deferred.isEmpty {
+			state.restorePending(deferred)
+			events += deferred.map { Event(request: $0, phase: .deferred) }
+			events += takeExpired(in: &state)
+		}
+		events += state.admitPending(makeGrantID: { uuid() })
 		let queueID = state.queueID
 		var effects: [Effect<Action>] = []
 		for event in events {
@@ -415,6 +469,10 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 			case .finished, .timedOut, .presenterRemoved, .cancelled, .withdrawn, .expired:
 				state.deadlines[event.request.id] = nil
 				effects.append(.cancel(id: ExpiryID(queueID: queueID, attemptID: event.request.id)))
+			case .deferred:
+				if let deadline = state.deadlines[event.request.id], state.pending.contains(where: { $0.id == event.request.id }) {
+					effects.append(expiryEffect(for: event.request.id, deadline: deadline, queueID: queueID))
+				}
 			case .granted:
 				effects.append(.cancel(id: ExpiryID(queueID: queueID, attemptID: event.request.id)))
 			default:
