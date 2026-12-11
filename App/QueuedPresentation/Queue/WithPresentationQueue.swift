@@ -3,17 +3,24 @@ import Foundation
 
 /// Give one screen's composed reducers a scheduler. Each action, including one from an
 /// effect, can change requests anywhere in the tree before a SwiftUI presenter exists.
-struct WithPresentationQueue<State, Action, Intent: QueuedPresentationIntent>: Reducer {
+struct WithPresentationQueue<Feature: Reducer, Intent: QueuedPresentationIntent>: Reducer {
+	typealias State = Feature.State
+	typealias Action = Feature.Action
 	typealias Queue = PresentationQueueFeature<Intent>
 	private let queue: WritableKeyPath<State, Queue.State>
 	private let route: AnyCasePath<Action, Queue.Action>
-	private let features: QueuedReducer<State, Action, Intent>
+	private let features: Reduce<State, Action>
+	private let presentationOwners: (State) -> [PresentationOwner<Action, Intent>]
 
-	init(state: WritableKeyPath<State, Queue.State>, action: CaseKeyPath<Action, Queue.Action>,
-		 @QueuedReducerBuilder<State, Action, Intent> _ features: () -> QueuedReducer<State, Action, Intent>) {
-		self.queue = state
-		self.route = AnyCasePath(action)
-		self.features = features()
+	init<Base: Reducer<State, Action>>(
+		state: WritableKeyPath<State, Queue.State>, action: CaseKeyPath<Action, Queue.Action>,
+		presentations: PresentationDeclarations<Feature, Intent>,
+		@ReducerBuilder<State, Action> _ base: () -> Base
+	) {
+		queue = state
+		route = AnyCasePath(action)
+		presentationOwners = presentations.owners
+		features = presentations.install(Reduce(base()))
 	}
 
 	var body: some Reducer<State, Action> {
@@ -21,7 +28,7 @@ struct WithPresentationQueue<State, Action, Intent: QueuedPresentationIntent>: R
 			// While hidden, discard only newly created entries on each action. This also
 			// lets sibling cleanup actions run without scheduling each other again.
 			let wasOffscreen = state[keyPath: queue].visibility == .offscreen
-			let hiddenIDs = wasOffscreen ? Set(features.owners(state).flatMap { $0.requests.map(\.id) }) : []
+			let hiddenIDs = wasOffscreen ? Set(presentationOwners(state).flatMap { $0.requests.map(\.id) }) : []
 			let eventCount = state[keyPath: queue].events.count
 			let closingID = state[keyPath: queue].dismissingModalID
 
@@ -29,8 +36,8 @@ struct WithPresentationQueue<State, Action, Intent: QueuedPresentationIntent>: R
 			let queueEffect = route.extract(from: action).map {
 				scheduler._reduce(into: &state[keyPath: queue], action: $0).map(route.embed)
 			} ?? .none
-			let featureEffect = features.base._reduce(into: &state, action: action)
-			let owners = features.owners(state)
+			let featureEffect = features._reduce(into: &state, action: action)
+			let owners = presentationOwners(state)
 			let changes = reconcile(owners, hiddenIDs: hiddenIDs,
 									eventCount: eventCount, closingID: closingID, queue: &state[keyPath: queue])
 			return .merge(changes, featureEffect, queueEffect)

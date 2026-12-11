@@ -2,7 +2,7 @@ import ComposableArchitecture
 import Foundation
 
 @Reducer
-struct PlayerFeature {
+struct PlayerFeature: QueuedPresentationProviding {
 	@ObservableState
 	struct State: Equatable {
 		@ObservationStateIgnored @QueuedPresentation var details: PlayerDetailsFeature.State?
@@ -15,8 +15,14 @@ struct PlayerFeature {
 
 	@Dependency(\.uuid) var uuid
 
-	var body: StreamQueuedReducer<Self> {
-		StreamQueuedReducer<Self> { state, action in
+	static var presentations: StreamPresentations<Self> {
+		.sheet(\.$details, action: \.details, intent: { _, details in
+			details.needsAttention ? .playerNeedsAttention : .playerDetails
+		}) { PlayerDetailsFeature() }
+	}
+
+	var body: some ReducerOf<Self> {
+		Reduce { state, action in
 			switch action {
 			case .openDetails:
 				guard state.$details.entries.isEmpty else { return .none }
@@ -36,9 +42,7 @@ struct PlayerFeature {
 			}
 			return .none
 		}
-		.queuedPresentation(\.$details, action: \.details, intent: { _, details in
-			details.needsAttention ? .playerNeedsAttention : .playerDetails
-		}) { PlayerDetailsFeature() }
+		.queuedPresentations(Self.presentations)
 	}
 }
 

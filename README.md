@@ -64,19 +64,27 @@ Each row declares `@Bindable var store: StoreOf<EditorFeature>` and scopes the s
 
 [Editor row](App/Demo/Editor/EditorExamplesView.swift) · [Editor reducer](App/Demo/Editor/EditorFeature.swift) · [Sheet contents](App/Demo/Editor/EditorSheet.swift)
 
-The editor registers its draft in its own reducer. The parent composes the editor collection once. Both the draft and the editor’s save toast travel through that same collection.
+Editor declares its two presentations once. Its ordinary TCA reducer requests a draft on edit and appends a toast after a successful save.
 
 ```swift
 // EditorFeature
-.queuedPresentation(\.$draft, action: \.draft, intent: { editor, _ in .edit(editor.owner) }) {
-    EditorDraftFeature()
+static var presentations: StreamPresentations<Self> {
+    .init(
+        .toast(\.$saveToast, action: \.saveToast, intent: { _, message in .activity(message) }),
+        .sheet(\.$draft, action: \.draft, intent: { editor, _ in .edit(editor.owner) }) {
+            EditorDraftFeature()
+        }
+    )
 }
-
-// StreamFeature, inside WithPresentationQueue
-streamReducer.forEachQueued(\.editors, action: \.editors) { EditorFeature() }
 ```
 
-For a single child, use `QueuedScope` at each parent along its path. For example, Room scopes Conversation, Conversation scopes Channel, and Channel scopes Chat. Chat can add another toast or alert by editing its own reducer and view. Each room’s queue discovers the new declaration through those existing scopes. [Stream composition](App/Demo/StreamFeature.swift) · [Chat declarations](App/Demo/ChatFeature.swift)
+The editor’s `var body: some ReducerOf<Self>` applies `.queuedPresentations(Self.presentations)` to its `Reduce`. This lets the child handle grants, dismissal and draft actions when tested on its own. The room includes the editor collection once in its own declarations.
+
+```swift
+.forEach(\.editors, action: \.editors) { EditorFeature() }
+```
+
+For a stored child, use `.scope(state:action:)` in the parent’s declarations. Both adapters compose the child reducer and carry its presentation routes to the room. Adding another destination to Editor or Chat takes a local declaration and view modifier. The existing parent entry carries it. [Stream composition](App/Demo/StreamFeature.swift) · [Chat declarations](App/Demo/ChatFeature.swift)
 
 ## Switch rooms and inspect a request
 

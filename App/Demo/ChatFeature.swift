@@ -19,7 +19,7 @@ extension DependencyValues {
 }
 
 @Reducer
-struct ChatFeature {
+struct ChatFeature: QueuedPresentationProviding {
 	struct SyncToast: Equatable {
 		let message: String
 	}
@@ -58,8 +58,16 @@ struct ChatFeature {
 	@Dependency(\.uuid) var uuid
 	private struct SyncID: Hashable { let sessionID: UUID }
 
-	var body: StreamQueuedReducer<Self> {
-		StreamQueuedReducer<Self> { state, action in
+	static var presentations: StreamPresentations<Self> {
+		.init(
+			.toast(\.$toast, action: \.toast, intent: .chatSynced),
+			.alert(\.$alert, action: \.alert, intent: .reconnectChat, response: \.chat),
+			.overlayAlert(\.$unreadPrompt, action: \.unreadPrompt, intent: .reviewUnreadMessages, response: \.unreadPrompt)
+		)
+	}
+
+	var body: some ReducerOf<Self> {
+		Reduce { state, action in
 			switch action {
 			case .listenForSync:
 				return .run { [sync] send in
@@ -106,8 +114,6 @@ struct ChatFeature {
 			}
 			return .none
 		}
-		.queuedPresentation(\.$toast, action: \.toast, intent: .chatSynced)
-		.queuedPresentation(\.$alert, action: \.alert, intent: .reconnectChat, response: \.chat)
-		.queuedPresentation(\.$unreadPrompt, action: \.unreadPrompt, intent: .reviewUnreadMessages, response: \.unreadPrompt)
+		.queuedPresentations(Self.presentations)
 	}
 }

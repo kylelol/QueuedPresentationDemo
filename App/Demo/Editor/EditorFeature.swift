@@ -32,7 +32,7 @@ struct EditorDraftFeature {
 }
 
 @Reducer
-struct EditorFeature {
+struct EditorFeature: QueuedPresentationProviding {
 	struct Save: Equatable, Sendable {
 		let requestID: UUID
 		let text: String
@@ -60,8 +60,15 @@ struct EditorFeature {
 	@Dependency(\.continuousClock) var clock
 	@Dependency(\.uuid) var uuid
 
-	var body: StreamQueuedReducer<Self> {
-		StreamQueuedReducer<Self> { state, action in
+	static var presentations: StreamPresentations<Self> {
+		.init(
+			.toast(\.$saveToast, action: \.saveToast, intent: { _, message in .activity(message) }),
+			.sheet(\.$draft, action: \.draft, intent: { editor, _ in .edit(editor.owner) }) { EditorDraftFeature() }
+		)
+	}
+
+	var body: some ReducerOf<Self> {
+		Reduce { state, action in
 			switch action {
 			case .editTapped:
 				guard state.$draft.entries.isEmpty, state.saving == nil else { return .none }
@@ -98,7 +105,6 @@ struct EditorFeature {
 			}
 			return .none
 		}
-		.queuedPresentation(\.$saveToast, action: \.saveToast, intent: { _, message in .activity(message) })
-		.queuedPresentation(\.$draft, action: \.draft, intent: { editor, _ in .edit(editor.owner) }) { EditorDraftFeature() }
+		.queuedPresentations(Self.presentations)
 	}
 }

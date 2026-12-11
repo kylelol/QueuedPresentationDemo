@@ -1,0 +1,179 @@
+import ComposableArchitecture
+import Foundation
+
+protocol QueuedPresentationProviding: Reducer {
+	associatedtype PresentationIntent: QueuedPresentationIntent
+	static var presentations: PresentationDeclarations<Self, PresentationIntent> { get }
+}
+
+struct PresentationDeclarations<Feature: Reducer, Intent: QueuedPresentationIntent> {
+	typealias State = Feature.State
+	typealias Action = Feature.Action
+	typealias Base = Reduce<State, Action>
+
+	let owners: (State) -> [PresentationOwner<Action, Intent>]
+	let install: (Base) -> Base
+
+	private init(owners: @escaping (State) -> [PresentationOwner<Action, Intent>], install: @escaping (Base) -> Base) {
+		self.owners = owners
+		self.install = install
+	}
+
+	init(_ first: Self, _ rest: Self...) {
+		let declarations = [first] + rest
+		self.owners = { state in declarations.flatMap { $0.owners(state) } }
+		// Nest in reverse so sibling scopes run in declaration order before the owner.
+		self.install = { base in
+			declarations.reversed().reduce(base) { reducer, declaration in declaration.install(reducer) }
+		}
+	}
+
+	static func scope<Child: QueuedPresentationProviding>(
+		state: WritableKeyPath<State, Child.State>, action: CaseKeyPath<Action, Child.Action>,
+		_ child: @escaping () -> Child
+	) -> Self where Child.PresentationIntent == Intent {
+		let declarations = Child.presentations
+		let route = AnyCasePath(action)
+		return Self { parent in
+			declarations.owners(parent[keyPath: state]).map { $0.map(id: .child(state, $0.id), route.embed) }
+		} install: { base in
+			Base(CombineReducers {
+				Scope(state, action: action) { child() }
+				base
+			})
+		}
+	}
+
+	static func forEach<ID: Hashable, Child: QueuedPresentationProviding>(
+		_ collection: WritableKeyPath<State, IdentifiedArray<ID, Child.State>>,
+		action: CaseKeyPath<Action, IdentifiedAction<ID, Child.Action>>,
+		_ makeChild: @escaping () -> Child
+	) -> Self where Child.PresentationIntent == Intent {
+		let declarations = Child.presentations
+		let route = AnyCasePath(action)
+		return Self { parent in
+			let elements = parent[keyPath: collection]
+			return zip(elements.ids, elements).flatMap { id, element in
+				declarations.owners(element).map { owner in
+					owner.map(id: .element(collection, id, owner.id)) { route.embed(.element(id: id, action: $0)) }
+				}
+			}
+		} install: { base in
+			Base(base.forEach(collection, action: action) { makeChild() })
+		}
+	}
+}
+
+extension PresentationDeclarations where Action: CasePathable {
+	static func toast<Value, LocalAction>(
+		_ storage: WritableKeyPath<State, QueuedPresentation<Value>>,
+		action: CaseKeyPath<Action, QueuedPresentationAction<LocalAction>>,
+		intent: @escaping (State, Value) -> Intent
+	) -> Self {
+		presentation(storage, action: action, intent: intent, makeDestination: { $0 })
+	}
+
+	static func toast<Value, LocalAction>(
+		_ storage: WritableKeyPath<State, QueuedPresentation<Value>>,
+		action: CaseKeyPath<Action, QueuedPresentationAction<LocalAction>>, intent: Intent
+	) -> Self {
+		toast(storage, action: action, intent: { _, _ in intent })
+	}
+
+	static func alert<LocalAction>(
+		_ storage: WritableKeyPath<State, QueuedPresentation<AlertState<LocalAction>>>,
+		action: CaseKeyPath<Action, QueuedPresentationAction<LocalAction>>, intent: Intent,
+		response: CaseKeyPath<Intent.Response, LocalAction>? = nil
+	) -> Self {
+		presentation(storage, action: action, intent: { _, _ in intent }, response: response, makeDestination: { $0 })
+	}
+
+	static func overlayAlert<Value, LocalAction>(
+		_ storage: WritableKeyPath<State, QueuedPresentation<Value>>,
+		action: CaseKeyPath<Action, QueuedPresentationAction<LocalAction>>, intent: Intent,
+		response: CaseKeyPath<Intent.Response, LocalAction>? = nil
+	) -> Self {
+		presentation(storage, action: action, intent: { _, _ in intent }, response: response, makeDestination: { $0 })
+	}
+
+	static func presentation<Input, Destination, LocalAction>(
+		_ storage: WritableKeyPath<State, QueuedPresentationState<Input, Destination>>,
+		action: CaseKeyPath<Action, QueuedPresentationAction<LocalAction>>,
+		intent: @escaping (State, Input) -> Intent, response: CaseKeyPath<Intent.Response, LocalAction>? = nil,
+		makeDestination: @escaping (Input) -> Destination
+	) -> Self {
+		Self(storage, action: action, intent: intent, response: response) { base in
+			Base(base.queuedPresentation(storage, action: action, makeDestination: makeDestination))
+		}
+	}
+
+	static func sheet<Child: Reducer>(
+		_ storage: WritableKeyPath<State, QueuedPresentation<Child.State>>,
+		action: CaseKeyPath<Action, QueuedPresentationAction<Child.Action>>,
+		intent: @escaping (State, Child.State) -> Intent, destination: @escaping () -> Child
+	) -> Self where Action: SendableMetatype {
+		Self(storage, action: action, intent: intent, response: nil) { base in
+			Base(base.queuedPresentation(storage, action: action, destination: destination))
+		}
+	}
+
+	static func sheet<Child: Reducer>(
+		_ storage: WritableKeyPath<State, QueuedPresentation<Child.State>>,
+		action: CaseKeyPath<Action, QueuedPresentationAction<Child.Action>>,
+		intent: Intent, destination: @escaping () -> Child
+	) -> Self where Action: SendableMetatype {
+		sheet(storage, action: action, intent: { _, _ in intent }, destination: destination)
+	}
+
+	private init<Input, Destination, LocalAction>(
+		_ storage: KeyPath<State, QueuedPresentationState<Input, Destination>>,
+		action: CaseKeyPath<Action, QueuedPresentationAction<LocalAction>>,
+		intent: @escaping (State, Input) -> Intent, response: CaseKeyPath<Intent.Response, LocalAction>?,
+		install: @escaping (Base) -> Base
+	) {
+		let route = AnyCasePath(action)
+		let extract = response.map(AnyCasePath.init)
+		self.owners = { state in
+			let value = state[keyPath: storage]
+			return [PresentationOwner(
+				id: .property(storage, instance: value.effectScope),
+				responseCase: response,
+				requests: value.entries.map { .init(id: $0.id, intent: intent(state, $0.request), source: $0.source) },
+				lifecycle: { route.embed(.lifecycle(id: $0, $1)) },
+				respond: { id, input in extract?.extract(from: input).map { route.embed(.presented(id: id, $0)) } }
+			)]
+		}
+		self.install = install
+	}
+}
+
+extension Reducer {
+	func queuedPresentations<Feature, Intent>(
+		_ declarations: PresentationDeclarations<Feature, Intent>
+	) -> some Reducer<State, Action> where Feature.State == State, Feature.Action == Action {
+		declarations.install(Reduce(self))
+	}
+}
+
+/// Copied feature state can share a wrapper instance ID. The composition path distinguishes
+/// siblings, and the instance ID distinguishes a replacement at the same path.
+indirect enum PresentationOwnerID: Hashable {
+	case property(AnyKeyPath, instance: UUID)
+	case child(AnyKeyPath, PresentationOwnerID)
+	case element(AnyKeyPath, AnyHashable, PresentationOwnerID)
+}
+
+/// Return actions exist only during reduction. Queue state keeps their owner's identity.
+struct PresentationOwner<Action, Intent: QueuedPresentationIntent> {
+	let id: PresentationOwnerID
+	let responseCase: PartialCaseKeyPath<Intent.Response>?
+	let requests: [PresentationQueueFeature<Intent>.Request]
+	let lifecycle: (UUID, QueuedPresentationLifecycle) -> Action
+	let respond: (UUID, Intent.Response) -> Action?
+
+	func map<Parent>(id: PresentationOwnerID, _ embed: @escaping (Action) -> Parent) -> PresentationOwner<Parent, Intent> {
+		.init(id: id, responseCase: responseCase, requests: requests,
+			  lifecycle: { embed(lifecycle($0, $1)) },
+			  respond: { respond($0, $1).map(embed) })
+	}
+}

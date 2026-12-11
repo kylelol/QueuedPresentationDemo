@@ -38,20 +38,25 @@ struct StreamFeature {
 	@Dependency(\.continuousClock) var clock
 	@Dependency(\.uuid) var uuid
 
+	static var presentations: StreamPresentations<Self> {
+		.init(
+			.scope(state: \.player, action: \.player) { PlayerFeature() },
+			.scope(state: \.room, action: \.room) { RoomFeature() },
+			.forEach(\.editors, action: \.editors) { EditorFeature() }
+		)
+	}
+
 	var body: some ReducerOf<Self> {
-		WithPresentationQueue(state: \State.queue, action: \Action.Cases.queue) {
-			QueuedScope(state: \.player, action: \.player) { PlayerFeature() }
-			QueuedScope(state: \.room, action: \.room) { RoomFeature() }
+		WithPresentationQueue(state: \.queue, action: \.queue, presentations: Self.presentations) {
 			streamReducer
-				.forEachQueued(\.editors, action: \.editors) { EditorFeature() }
 		}
 		.onChange(of: \.queue.visibility) { _, state in
 			state.queue.visibility == .offscreen ? .send(.channel(.visitEnded)) : .none
 		}
 	}
 
-	private var streamReducer: StreamQueuedReducer<Self> {
-		StreamQueuedReducer<Self> { state, action in
+	private var streamReducer: some ReducerOf<Self> {
+		Reduce { state, action in
 			switch action {
 			case let .removeEditor(id):
 				state.editors.remove(id: id)
@@ -106,29 +111,37 @@ struct StreamFeature {
 }
 
 @Reducer
-struct RoomFeature {
+struct RoomFeature: QueuedPresentationProviding {
 	@ObservableState
 	struct State: Equatable { var conversation = ConversationFeature.State() }
 	enum Action { case conversation(ConversationFeature.Action) }
 
-	var body: StreamQueuedReducer<Self> {
-		QueuedScope(state: \.conversation, action: \.conversation) { ConversationFeature() }
+	static var presentations: StreamPresentations<Self> {
+		.scope(state: \.conversation, action: \.conversation) { ConversationFeature() }
+	}
+
+	var body: some ReducerOf<Self> {
+		EmptyReducer().queuedPresentations(Self.presentations)
 	}
 }
 
 @Reducer
-struct ConversationFeature {
+struct ConversationFeature: QueuedPresentationProviding {
 	@ObservableState
 	struct State: Equatable { var channel = ChannelFeature.State() }
 	enum Action { case channel(ChannelFeature.Action) }
 
-	var body: StreamQueuedReducer<Self> {
-		QueuedScope(state: \.channel, action: \.channel) { ChannelFeature() }
+	static var presentations: StreamPresentations<Self> {
+		.scope(state: \.channel, action: \.channel) { ChannelFeature() }
+	}
+
+	var body: some ReducerOf<Self> {
+		EmptyReducer().queuedPresentations(Self.presentations)
 	}
 }
 
 @Reducer
-struct ChannelFeature {
+struct ChannelFeature: QueuedPresentationProviding {
 	struct ExampleToast: Equatable, Sendable {
 		let placement: ToastPlacement
 		let number: Int
@@ -155,10 +168,17 @@ struct ChannelFeature {
 		case messagePinned, queueThreeToasts, visitEnded
 	}
 
-	@QueuedReducerBuilder<State, Action, StreamPresentationIntent>
-	var body: StreamQueuedReducer<Self> {
-		QueuedScope(state: \.chat, action: \.chat) { ChatFeature() }
-		StreamQueuedReducer<Self> { state, action in
+	static var presentations: StreamPresentations<Self> {
+		.init(
+			.scope(state: \.chat, action: \.chat) { ChatFeature() },
+			.toast(\.$exampleToast, action: \.exampleToast, intent: { _, toast in .exampleToast(toast) }),
+			.toast(\.$toast, action: \.toast, intent: .messagePinned),
+			.toast(\.$activityToast, action: \.activityToast, intent: { _, message in .activity(message) })
+		)
+	}
+
+	var body: some ReducerOf<Self> {
+		Reduce { state, action in
 			switch action {
 			case let .queueToast(edge):
 				state.toastCounts[edge, default: 0] += 1
@@ -179,8 +199,6 @@ struct ChannelFeature {
 			}
 			return .none
 		}
-		.queuedPresentation(\.$exampleToast, action: \.exampleToast, intent: { _, toast in .exampleToast(toast) })
-		.queuedPresentation(\.$toast, action: \.toast, intent: .messagePinned)
-		.queuedPresentation(\.$activityToast, action: \.activityToast, intent: { _, message in .activity(message) })
+		.queuedPresentations(Self.presentations)
 	}
 }

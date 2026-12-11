@@ -155,19 +155,7 @@ struct MountedPresenterTests {
 	}
 
 	@Test func scopedToastButtonsAddressOnlyTheirDisplayedOccurrence() async throws {
-		@Bindable var store = Store(initialState: ToastRoomState()) {
-			WithPresentationQueue(state: \ToastRoomState.queue, action: \ToastRoomAction.Cases.queue) {
-				QueuedReducer<ToastRoomState, ToastRoomAction, StreamPresentationIntent> { state, action in
-					switch action {
-					case let .append(message): state.$toast.append(message)
-					case let .toast(.presented(id, .undo)): state.undone.append(id)
-					default: break
-					}
-					return .none
-				}
-				.queuedPresentation(\.$toast, action: \.toast, intent: { _, message in .activity(message) })
-			}
-		} withDependencies: {
+		@Bindable var store = Store(initialState: ToastRoom.State()) { ToastRoom() } withDependencies: {
 			$0.presentationClock = AnyClock(TestClock<Duration>())
 			$0.uuid = .incrementing
 		}
@@ -443,19 +431,38 @@ struct MountedPresenterTests {
 		}
 	}
 
-	@ObservableState
-	fileprivate struct ToastRoomState {
-		var queue = StreamPresentationQueue.State()
-		@ObservationStateIgnored @QueuedPresentation var toast: String?
-		var undone: [UUID] = []
-	}
+	@Reducer
+	fileprivate struct ToastRoom {
+		@ObservableState
+		struct State {
+			var queue = StreamPresentationQueue.State()
+			@ObservationStateIgnored @QueuedPresentation var toast: String?
+			var undone: [UUID] = []
+		}
 
-	@CasePathable
-	fileprivate enum ToastRoomAction {
-		enum Button { case undo }
-		case append(String)
-		case toast(QueuedPresentationAction<Button>)
-		case queue(StreamPresentationQueue.Action)
+		enum Action {
+			enum Button { case undo }
+			case append(String)
+			case toast(QueuedPresentationAction<Button>)
+			case queue(StreamPresentationQueue.Action)
+		}
+
+		static var presentations: StreamPresentations<Self> {
+			.toast(\.$toast, action: \.toast, intent: { _, message in .activity(message) })
+		}
+
+		var body: some ReducerOf<Self> {
+			WithPresentationQueue(state: \.queue, action: \.queue, presentations: Self.presentations) {
+				Reduce { state, action in
+					switch action {
+					case let .append(message): state.$toast.append(message)
+					case let .toast(.presented(id, .undo)): state.undone.append(id)
+					default: break
+					}
+					return .none
+				}
+			}
+		}
 	}
 
 	@ObservableState
@@ -525,7 +532,12 @@ struct MountedPresenterTests {
 		_ view: Root,
 		perform: (UIHostingController<Root>) async throws -> Void
 	) async throws {
-		let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+		var connectedScene: UIWindowScene?
+		try await eventually {
+			connectedScene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+			return connectedScene != nil
+		}
+		let scene = try #require(connectedScene)
 		let previous = scene.keyWindow
 		let window = UIWindow(windowScene: scene)
 		let host = UIHostingController(rootView: view)

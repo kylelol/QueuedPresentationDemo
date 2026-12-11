@@ -34,7 +34,7 @@ enum StreamPresentationIntent: Equatable, Sendable {
 	}
 }
 
-typealias StreamQueuedReducer<Feature: Reducer> = QueuedReducer<Feature.State, Feature.Action, StreamPresentationIntent>
+typealias StreamPresentations<Feature: Reducer> = PresentationDeclarations<Feature, StreamPresentationIntent>
 
 typealias StreamPresentationQueue = PresentationQueueFeature<StreamPresentationIntent>
 

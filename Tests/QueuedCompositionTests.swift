@@ -19,9 +19,13 @@ private struct ChatList {
 		case removeChat(UUID)
 	}
 
+	static var presentations: StreamPresentations<Self> {
+		.forEach(\.chats, action: \.chats) { ChatFeature() }
+	}
+
 	var body: some ReducerOf<Self> {
-		WithPresentationQueue(state: \State.queue, action: \Action.Cases.queue) {
-			StreamQueuedReducer<Self> { state, action in
+		WithPresentationQueue(state: \.queue, action: \.queue, presentations: Self.presentations) {
+			Reduce { state, action in
 				switch action {
 				case let .seedUnread(id):
 					let prompt = ChatFeature.UnreadPrompt(id: UUID(), count: 7)
@@ -33,13 +37,65 @@ private struct ChatList {
 				}
 				return .none
 			}
-			.forEachQueued(\.chats, action: \.chats) { ChatFeature() }
+		}
+	}
+}
+
+/// Uses the same row domain as ChatList with a different reducer implementation.
+@Reducer
+private struct ObservedConnection: QueuedPresentationProviding {
+	typealias State = ChatFeature.State
+	typealias Action = ChatFeature.Action
+
+	static var presentations: StreamPresentations<Self> {
+		.alert(\.$alert, action: \.alert, intent: .reconnectChat, response: \.chat)
+	}
+
+	var body: some ReducerOf<Self> {
+		Reduce { state, action in
+			switch action {
+			case .disconnected: state.connected = false
+			case .alert(.presented(_, .retry)): state.retries += 1
+			default: break
+			}
+			return .none
+		}
+		.queuedPresentations(Self.presentations)
+		.onChange(of: \.connected) { _, state in
+			if !state.connected {
+				let alert = AlertState<ChatFeature.AlertAction> { TextState("Retry connection?") }
+				state.$alert.request(id: alert.id, alert)
+			}
+			return .none
 		}
 	}
 }
 
 @MainActor
 struct QueuedCompositionTests {
+	@Test func standardReducerModifierCanRequestAnAlertFromAnIdentifiedChild() throws {
+		let rows = StreamPresentations<ChatList>.forEach(\.chats, action: \.chats) { ObservedConnection() }
+		let store = Store(initialState: ChatList.State()) {
+			WithPresentationQueue(state: \.queue, action: \.queue, presentations: rows) { EmptyReducer() }
+		} withDependencies: {
+			$0.presentationClock = AnyClock(TestClock<Duration>())
+		}
+		let row = store.chats.ids[1]
+		store.send(.chats(.element(id: row, action: .disconnected)))
+		let id = try #require(store.chats[id: row]?.$alert.entries.first?.id)
+		#expect(store.queue.pending.map(\.id) == [id])
+		#expect(store.chats[id: row]?.alert == nil)
+
+		store.send(.queue(.presentersChanged([id])))
+		#expect(store.chats[id: row]?.alert?.id == id)
+		store.send(.queue(.modalPresenterMounted(id)))
+		store.send(.queue(.alertButtonTapped(id, .chat(.retry))))
+		#expect(store.chats.map(\.retries) == [0, 1])
+		store.send(.queue(.finished(id)))
+		#expect(store.chats[id: row]?.$alert.entries.isEmpty == true)
+		#expect(store.queue.registrations.isEmpty)
+	}
+
 	@Test func identicalAlertResponsesGoBackToTheGrantingRow() throws {
 		var initial = ChatList.State()
 		let first = initial.chats.ids[0], second = initial.chats.ids[1]
