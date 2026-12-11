@@ -1,9 +1,19 @@
 import ComposableArchitecture
 import Foundation
 
-/// Give one screen's composed reducers a scheduler. Each action, including one from an
-/// effect, can change requests anywhere in the tree before a SwiftUI presenter exists.
-struct WithPresentationQueue<Feature: Reducer, Intent: QueuedPresentationIntent>: Reducer {
+extension Reducer {
+	/// Schedules this screen's declared presentations after its feature reducers handle each action.
+	/// Apply request-producing modifiers before this one so their requests are seen on the same action.
+	func presentationQueue<Feature, Intent>(
+		_ state: WritableKeyPath<State, PresentationQueueFeature<Intent>.State>,
+		action: CaseKeyPath<Action, PresentationQueueFeature<Intent>.Action>,
+		presentations: PresentationDeclarations<Feature, Intent>
+	) -> some Reducer<State, Action> where Feature.State == State, Feature.Action == Action {
+		WithPresentationQueue(base: self, state: state, action: action, presentations: presentations)
+	}
+}
+
+private struct WithPresentationQueue<Feature: Reducer, Intent: QueuedPresentationIntent>: Reducer {
 	typealias State = Feature.State
 	typealias Action = Feature.Action
 	typealias Queue = PresentationQueueFeature<Intent>
@@ -12,15 +22,15 @@ struct WithPresentationQueue<Feature: Reducer, Intent: QueuedPresentationIntent>
 	private let features: Reduce<State, Action>
 	private let presentationOwners: (State) -> [PresentationOwner<Action, Intent>]
 
-	init<Base: Reducer<State, Action>>(
+	init(
+		base: some Reducer<State, Action>,
 		state: WritableKeyPath<State, Queue.State>, action: CaseKeyPath<Action, Queue.Action>,
-		presentations: PresentationDeclarations<Feature, Intent>,
-		@ReducerBuilder<State, Action> _ base: () -> Base
+		presentations: PresentationDeclarations<Feature, Intent>
 	) {
 		queue = state
 		route = AnyCasePath(action)
 		presentationOwners = presentations.owners
-		features = presentations.install(Reduce(base()))
+		features = presentations.install(Reduce(base))
 	}
 
 	var body: some Reducer<State, Action> {

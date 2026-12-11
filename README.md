@@ -9,7 +9,7 @@ Open [QueuedPresentationDemo.xcodeproj](QueuedPresentationDemo.xcodeproj), selec
 | Layer | What to look for |
 | --- | --- |
 | [Core](App/QueuedPresentation/Core) | The app-local `@QueuedPresentation` property wrapper, its projected request entries, `QueuedPresentationAction` and the reducer declarations that connect a child to its queue. |
-| [Queue](App/QueuedPresentation/Queue) | The generic TCA queue, the intent policy it accepts, scheduling, timers, diagnostics and the screen’s `WithPresentationQueue` reducer. |
+| [Queue](App/QueuedPresentation/Queue) | The generic TCA queue, the intent policy it accepts, scheduling, timers, diagnostics and the screen’s `.presentationQueue` reducer modifier. |
 | [SwiftUI](App/QueuedPresentation/SwiftUI) | The screen host and the child modifiers for sheets, native alerts, toasts and custom overlay alerts. |
 | [Demo integration](App/Demo/Presentation) | The stream’s intent policy and typed alert responses. |
 
@@ -86,7 +86,7 @@ static var presentations: StreamPresentations<Self> {
 }
 ```
 
-The editor’s `var body: some ReducerOf<Self>` applies `.queuedPresentations(Self.presentations)` to its `Reduce`. This lets the child handle grants, dismissal and draft actions when tested on its own. The room includes the editor collection once in its own declarations.
+The editor’s `var body: some ReducerOf<Self>` applies `.queuedPresentations(Self.presentations)` to its `Reduce`. This lets the child handle grants, dismissal and draft actions when tested on its own. The room applies `.presentationQueue(\.queue, action: \.queue, presentations: Self.presentations)` to its reducer. Its declarations include the editor collection once.
 
 ```swift
 .forEach(\.editors, action: \.editors) { EditorFeature() }

@@ -454,7 +454,8 @@ struct MountedPresenterTests {
 		}
 
 		var body: some ReducerOf<Self> {
-			WithPresentationQueue(state: \.queue, action: \.queue, presentations: Self.presentations) { EmptyReducer() }
+			EmptyReducer()
+				.presentationQueue(\.queue, action: \.queue, presentations: Self.presentations)
 		}
 	}
 
@@ -509,16 +510,15 @@ struct MountedPresenterTests {
 		}
 
 		var body: some ReducerOf<Self> {
-			WithPresentationQueue(state: \.queue, action: \.queue, presentations: Self.presentations) {
-				Reduce { state, action in
-					switch action {
-					case let .append(message): state.$toast.append(message)
-					case let .toast(.presented(id, .undo)): state.undone.append(id)
-					default: break
-					}
-					return .none
+			Reduce { state, action in
+				switch action {
+				case let .append(message): state.$toast.append(message)
+				case let .toast(.presented(id, .undo)): state.undone.append(id)
+				default: break
 				}
+				return .none
 			}
+			.presentationQueue(\.queue, action: \.queue, presentations: Self.presentations)
 		}
 	}
 

@@ -24,20 +24,19 @@ private struct ChatList {
 	}
 
 	var body: some ReducerOf<Self> {
-		WithPresentationQueue(state: \.queue, action: \.queue, presentations: Self.presentations) {
-			Reduce { state, action in
-				switch action {
-				case let .seedUnread(id):
-					let prompt = ChatFeature.UnreadPrompt(id: UUID(), count: 7)
-					state.chats[id: id]?.unreadCount = prompt.count
-					state.chats[id: id]?.$unreadPrompt.request(id: prompt.id, prompt)
-				case let .removeChat(id):
-					state.chats.remove(id: id)
-				default: break
-				}
-				return .none
+		Reduce { state, action in
+			switch action {
+			case let .seedUnread(id):
+				let prompt = ChatFeature.UnreadPrompt(id: UUID(), count: 7)
+				state.chats[id: id]?.unreadCount = prompt.count
+				state.chats[id: id]?.$unreadPrompt.request(id: prompt.id, prompt)
+			case let .removeChat(id):
+				state.chats.remove(id: id)
+			default: break
 			}
+			return .none
 		}
+		.presentationQueue(\.queue, action: \.queue, presentations: Self.presentations)
 	}
 }
 
@@ -76,7 +75,8 @@ struct QueuedCompositionTests {
 	@Test func standardReducerModifierCanRequestAnAlertFromAnIdentifiedChild() throws {
 		let rows = StreamPresentations<ChatList>.forEach(\.chats, action: \.chats) { ObservedConnection() }
 		let store = Store(initialState: ChatList.State()) {
-			WithPresentationQueue(state: \.queue, action: \.queue, presentations: rows) { EmptyReducer() }
+			EmptyReducer()
+				.presentationQueue(\.queue, action: \.queue, presentations: rows)
 		} withDependencies: {
 			$0.presentationClock = AnyClock(TestClock<Duration>())
 		}

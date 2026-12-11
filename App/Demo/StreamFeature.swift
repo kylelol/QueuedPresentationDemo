@@ -47,12 +47,11 @@ struct StreamFeature {
 	}
 
 	var body: some ReducerOf<Self> {
-		WithPresentationQueue(state: \.queue, action: \.queue, presentations: Self.presentations) {
-			streamReducer
-		}
-		.onChange(of: \.queue.visibility) { _, state in
-			state.queue.visibility == .offscreen ? .send(.channel(.visitEnded)) : .none
-		}
+		streamReducer
+			.presentationQueue(\.queue, action: \.queue, presentations: Self.presentations)
+			.onChange(of: \.queue.visibility) { _, state in
+				state.queue.visibility == .offscreen ? .send(.channel(.visitEnded)) : .none
+			}
 	}
 
 	private var streamReducer: some ReducerOf<Self> {
