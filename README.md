@@ -28,7 +28,7 @@ Each room starts idle. Under **Try toasts**, tap **Queue top toast** twice, then
 | **Queue an alert, then a sheet** | Completing the native alert releases the modal slot for the player sheet. |
 | **Queue overlay alert** | A custom overlay offers **Later** and **Mark all as read**. Later preserves the unread count. Mark all as read sends a typed action to Chat and clears the count. |
 
-Each toast slides and fades from its edge, or fades in place with Reduce Motion. The child can supply any badge view. The overlay likewise supplies its card, two actions and accessibility labels. [Toast declarations](App/Demo/StreamScreen.swift) · [Unmounted child](App/Demo/Editor/UnmountedChildDemo.swift) · [Unread card](App/Demo/UnreadMessagesCard.swift)
+Each toast slides and fades from its edge, or fades in place with Reduce Motion. The child can supply any badge view. The overlay likewise supplies its card, two actions and accessibility labels. [Channel requests](App/Demo/Channel/ChannelFeature.swift) · [Toast modifiers](App/Demo/Channel/ChannelView.swift) · [Unmounted child](App/Demo/Editor/UnmountedChildDemo.swift) · [Unread card](App/Demo/UnreadMessagesCard.swift)
 
 Each child view uses `@Bindable var store` and scopes the presentation it owns. Chat’s three modifiers show the native alert, the custom unread card, and a top toast:
 
@@ -42,9 +42,17 @@ Each child view uses `@Bindable var store` and scopes the presentation it owns. 
 }
 ```
 
-The alert button’s response case is declared once in the owning reducer. [Chat view](App/Demo/ChatView.swift) · [Chat reducer](App/Demo/ChatFeature.swift)
+Actionable alert and overlay declarations require a typed `response:` route. A dismissal-only notice uses `QueuedPresentationAction<Never>` and omits the route. [Chat view](App/Demo/ChatView.swift) · [Chat reducer](App/Demo/ChatFeature.swift)
 
 ## See a request before it appears
+
+Player asks for one sheet. The wrapper supplies a fresh ID to the builder when the property has no outstanding request.
+
+```swift
+state.$details.request { id in PlayerDetailsFeature.State(id: id) }
+```
+
+A second tap while the sheet is waiting or visible preserves the original request. Channel uses `.append` when every toast should take its own turn. [Player reducer](App/Demo/PlayerFeature.swift) · [Channel reducer](App/Demo/Channel/ChannelFeature.swift)
 
 Tap **Queue player sheet** and tap **Disconnect chat**. The sheet shows **Chat alert request · Requested** and **Chat alert destination · None**. Chat has already supplied its alert and buttons. `chat.alert` stays `nil` until the queue grants it. Tap **Close player details**, then **Retry** on the alert. **Retry actions received** increments in Chat. Repeat with **Reconnect chat** before closing the sheet to withdraw a waiting alert. [Chat reducer](App/Demo/ChatFeature.swift) · [Sheet readout](App/Demo/PlayerDetailsView.swift)
 
@@ -62,7 +70,7 @@ Each row declares `@Bindable var store: StoreOf<EditorFeature>` and scopes the s
 }
 ```
 
-[Editor row](App/Demo/Editor/EditorExamplesView.swift) · [Editor reducer](App/Demo/Editor/EditorFeature.swift) · [Sheet contents](App/Demo/Editor/EditorSheet.swift)
+[Editor row](App/Demo/Editor/EditorRow.swift) · [Editor reducer](App/Demo/Editor/EditorFeature.swift) · [Sheet contents](App/Demo/Editor/EditorSheet.swift)
 
 Editor declares its two presentations once. Its ordinary TCA reducer requests a draft on edit and appends a toast after a successful save.
 

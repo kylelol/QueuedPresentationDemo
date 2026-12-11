@@ -13,8 +13,6 @@ struct PlayerFeature: QueuedPresentationProviding {
 		case details(QueuedPresentationAction<PlayerDetailsFeature.Action>)
 	}
 
-	@Dependency(\.uuid) var uuid
-
 	static var presentations: StreamPresentations<Self> {
 		.sheet(\.$details, action: \.details, intent: { _, details in
 			details.needsAttention ? .playerNeedsAttention : .playerDetails
@@ -25,15 +23,12 @@ struct PlayerFeature: QueuedPresentationProviding {
 		Reduce { state, action in
 			switch action {
 			case .openDetails:
-				guard state.$details.entries.isEmpty else { return .none }
-				let id = uuid()
-				state.$details.request(id: id, .init(id: id))
+				state.$details.request { id in PlayerDetailsFeature.State(id: id) }
 			case .attentionRequired:
 				if let entry = state.$details.entries.first {
 					state.$details.set(\.needsAttention, to: true, id: entry.id)
 				} else {
-					let id = uuid()
-					state.$details.request(id: id, .init(id: id, needsAttention: true))
+					state.$details.request { id in PlayerDetailsFeature.State(id: id, needsAttention: true) }
 				}
 			case let .details(.presented(id, .close)):
 				state.$details.remove(id)

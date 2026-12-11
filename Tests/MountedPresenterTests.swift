@@ -138,7 +138,7 @@ struct MountedPresenterTests {
 			$0.presentationClock = AnyClock(clock)
 		}
 		let channel = stream.scope(state: \.room.conversation.channel, action: \.room.conversation.channel)
-		let view = StreamScreen.ChannelView(store: channel)
+		let view = ChannelView(store: channel)
 			.queuedPresentationHost(stream.scope(state: \.queue, action: \.queue))
 
 		try await withWindow(view) { _ in
@@ -428,6 +428,63 @@ struct MountedPresenterTests {
 			try await eventually { state.shown.contains(toast.id) }
 			#expect(queue.events.compactMap(\.response) == [.confirm])
 			queue.send(.finished(toast.id))
+		}
+	}
+
+	@Reducer
+	fileprivate struct NoticeRoom {
+		@ObservableState
+		struct State {
+			var queue = StreamPresentationQueue.State()
+			@ObservationStateIgnored @QueuedPresentation var alert: AlertState<Never>?
+			@ObservationStateIgnored @QueuedPresentation var overlay: String?
+		}
+
+		enum Action {
+			case alert(QueuedPresentationAction<Never>)
+			case overlay(QueuedPresentationAction<Never>)
+			case queue(StreamPresentationQueue.Action)
+		}
+
+		static var presentations: StreamPresentations<Self> {
+			.init(
+				.alert(\.$alert, action: \.alert, intent: .reconnectChat),
+				.overlayAlert(\.$overlay, action: \.overlay, intent: .reviewUnreadMessages)
+			)
+		}
+
+		var body: some ReducerOf<Self> {
+			WithPresentationQueue(state: \.queue, action: \.queue, presentations: Self.presentations) { EmptyReducer() }
+		}
+	}
+
+	@Test func dismissOnlyAlertAndOverlayReleaseTheirTurnsWithoutSendingAResponse() async throws {
+		var state = NoticeRoom.State()
+		let alert = AlertState<Never> { TextState("Information") }
+		state.$alert.request(id: alert.id, alert)
+		let overlayID = UUID()
+		state.$overlay.request(id: overlayID, "All caught up")
+		@Bindable var store = Store(initialState: state) { NoticeRoom() } withDependencies: {
+			$0.presentationClock = AnyClock(TestClock<Duration>())
+		}
+		let queue = store.scope(state: \.queue, action: \.queue)
+		var closeOverlay: (() -> Void)?
+		let view = Text("Notices")
+			.alert($store.scope(\.$alert, action: \.alert))
+			.overlayAlert(item: $store.scope(\.$overlay, action: \.overlay)) { message, dismiss in
+				Text(message).onAppear { closeOverlay = dismiss }
+			}
+			.queuedPresentationHost(queue)
+
+		try await withWindow(view) { _ in
+			try await eventually { queue.mountedModalID == alert.id }
+			queue.send(.dismissModal(alert.id))
+			try await eventually { closeOverlay != nil }
+			#expect(store.alert == nil && queue.activeModal?.id == overlayID)
+			let dismiss = try #require(closeOverlay)
+			dismiss()
+			#expect(store.overlay == nil && queue.activeModal == nil && queue.registrations.isEmpty)
+			#expect(queue.interactionCount == 0)
 		}
 	}
 

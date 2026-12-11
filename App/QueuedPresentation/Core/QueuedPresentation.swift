@@ -46,6 +46,14 @@ struct QueuedPresentationState<Request, Destination> {
 		append(value(), fileID: fileID, line: line)
 	}
 
+	/// Build the request with its occurrence ID only when this property has a free slot.
+	mutating func request(fileID: String = #fileID, line: UInt = #line, _ makeRequest: (UUID) -> Request) {
+		guard entries.isEmpty else { return }
+		@Dependency(\.uuid) var uuid
+		let id = uuid()
+		entries.append(Entry(id: id, source: .init(fileID: fileID, line: line), request: makeRequest(id)))
+	}
+
 	mutating func request(id: UUID, _ value: Request, fileID: String = #fileID, line: UInt = #line) {
 		guard entries.isEmpty else { return }
 		entries.append(Entry(id: id, source: .init(fileID: fileID, line: line), request: value))

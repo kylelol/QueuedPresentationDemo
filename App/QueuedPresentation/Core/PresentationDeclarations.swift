@@ -83,17 +83,31 @@ extension PresentationDeclarations where Action: CasePathable {
 	static func alert<LocalAction>(
 		_ storage: WritableKeyPath<State, QueuedPresentation<AlertState<LocalAction>>>,
 		action: CaseKeyPath<Action, QueuedPresentationAction<LocalAction>>, intent: Intent,
-		response: CaseKeyPath<Intent.Response, LocalAction>? = nil
+		response: CaseKeyPath<Intent.Response, LocalAction>
 	) -> Self {
 		presentation(storage, action: action, intent: { _, _ in intent }, response: response, makeDestination: { $0 })
+	}
+
+	static func alert(
+		_ storage: WritableKeyPath<State, QueuedPresentation<AlertState<Never>>>,
+		action: CaseKeyPath<Action, QueuedPresentationAction<Never>>, intent: Intent
+	) -> Self {
+		presentation(storage, action: action, intent: { _, _ in intent }, makeDestination: { $0 })
 	}
 
 	static func overlayAlert<Value, LocalAction>(
 		_ storage: WritableKeyPath<State, QueuedPresentation<Value>>,
 		action: CaseKeyPath<Action, QueuedPresentationAction<LocalAction>>, intent: Intent,
-		response: CaseKeyPath<Intent.Response, LocalAction>? = nil
+		response: CaseKeyPath<Intent.Response, LocalAction>
 	) -> Self {
 		presentation(storage, action: action, intent: { _, _ in intent }, response: response, makeDestination: { $0 })
+	}
+
+	static func overlayAlert<Value>(
+		_ storage: WritableKeyPath<State, QueuedPresentation<Value>>,
+		action: CaseKeyPath<Action, QueuedPresentationAction<Never>>, intent: Intent
+	) -> Self {
+		presentation(storage, action: action, intent: { _, _ in intent }, makeDestination: { $0 })
 	}
 
 	static func presentation<Input, Destination, LocalAction>(

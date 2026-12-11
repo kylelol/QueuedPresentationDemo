@@ -55,7 +55,6 @@ struct ChatFeature: QueuedPresentationProviding {
 	}
 
 	@Dependency(\.chatSync) var sync
-	@Dependency(\.uuid) var uuid
 	private struct SyncID: Hashable { let sessionID: UUID }
 
 	static var presentations: StreamPresentations<Self> {
@@ -101,8 +100,7 @@ struct ChatFeature: QueuedPresentationProviding {
 				if let id = state.$unreadPrompt.entries.first?.id {
 					state.$unreadPrompt.set(\.count, to: total, id: id)
 				} else {
-					let prompt = UnreadPrompt(id: uuid(), count: total)
-					state.$unreadPrompt.request(id: prompt.id, prompt)
+					state.$unreadPrompt.request { id in UnreadPrompt(id: id, count: total) }
 				}
 			case .unreadPrompt(.presented(_, .markAllRead)):
 				state.unreadCount = 0

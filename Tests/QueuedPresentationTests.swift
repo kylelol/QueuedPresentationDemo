@@ -41,6 +41,37 @@ struct QueuedPresentationTests {
 		let savedText: String
 	}
 
+	@Test func requestBuilderRunsOncePerOccurrenceAndCapturesTheCaller() throws {
+		try withDependencies {
+			$0.uuid = .incrementing
+		} operation: {
+			@QueuedPresentation var sheet: PlayerDetailsFeature.State?
+			var builtIDs: [UUID] = []
+			let requestLine: UInt = #line + 2
+			func requestDetails() {
+				$sheet.request { id in
+					builtIDs.append(id)
+					return PlayerDetailsFeature.State(id: id)
+				}
+			}
+
+			requestDetails()
+			let first = try #require($sheet.entries.first)
+			#expect(first.request.id == first.id && sheet == nil)
+			#expect(first.source == PresentationSource(fileID: #fileID, line: requestLine))
+			requestDetails()
+			$sheet.grant(first.id)
+			requestDetails()
+			#expect(builtIDs == [first.id] && sheet?.id == first.id)
+
+			$sheet.remove(first.id)
+			requestDetails()
+			let second = try #require($sheet.entries.first)
+			#expect(second.id == UUID(1) && second.request.id == second.id)
+			#expect(builtIDs == [first.id, second.id] && sheet == nil)
+		}
+	}
+
 	@Test func sheetDraftIsCreatedFromItsRequestOnlyOnGrant() throws {
 		try withDependencies {
 			$0.uuid = .incrementing

@@ -58,7 +58,6 @@ struct EditorFeature: QueuedPresentationProviding {
 	}
 
 	@Dependency(\.continuousClock) var clock
-	@Dependency(\.uuid) var uuid
 
 	static var presentations: StreamPresentations<Self> {
 		.init(
@@ -71,9 +70,10 @@ struct EditorFeature: QueuedPresentationProviding {
 		Reduce { state, action in
 			switch action {
 			case .editTapped:
-				guard state.$draft.entries.isEmpty, state.saving == nil else { return .none }
-				let id = uuid()
-				state.$draft.request(id: id, .init(id: id, title: state.owner.name, text: state.savedText))
+				guard state.saving == nil else { return .none }
+				state.$draft.request { [title = state.owner.name, text = state.savedText] id in
+					EditorDraftFeature.State(id: id, title: title, text: text)
+				}
 
 			case let .draft(.presented(id, .saveTapped)):
 				guard let draft = state.draft, draft.id == id, !draft.closing, state.saving == nil else { return .none }

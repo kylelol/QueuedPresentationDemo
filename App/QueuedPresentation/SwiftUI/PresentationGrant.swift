@@ -35,7 +35,7 @@ struct PresentationGrant: Identifiable {
 		sendOwnerResponse = { button in
 			guard queue.activeModal?.id == id else { return }
 			guard let path = queue.registrations[id: id]?.responseCase, let response = button.embed(at: path) else {
-				reportIssue("Register the alert button’s response case in the owning reducer’s queuedPresentation modifier.")
+				reportIssue("Check the alert’s response case in the owning feature’s static presentations declaration.")
 				return
 			}
 			queue.send(.alertButtonTapped(id, response))

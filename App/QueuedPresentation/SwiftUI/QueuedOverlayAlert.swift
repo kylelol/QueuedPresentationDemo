@@ -1,6 +1,13 @@
 import SwiftUI
 
 extension View {
+	func overlayAlert<Item, Card: View>(
+		item: QueuedPresentationScope<Item, Never>, fileID: String = #fileID, line: UInt = #line,
+		@ViewBuilder content: @escaping (Item, @escaping () -> Void) -> Card
+	) -> some View {
+		overlayAlert(item: item, fileID: fileID, line: line) { value, _, dismiss in content(value, dismiss) }
+	}
+
 	func overlayAlert<Item, Action, Card: View>(
 		item: QueuedPresentationScope<Item, Action>, fileID: String = #fileID, line: UInt = #line,
 		@ViewBuilder content: @escaping (Item, @escaping (Action) -> Void, @escaping () -> Void) -> Card
