@@ -6,7 +6,7 @@ struct ChannelFeature: QueuedPresentationProviding {
 		let placement: ToastPlacement
 		let number: Int
 
-		var title: String { "\(placement == .top ? "Top" : "Bottom") toast \(number)" }
+		var title: String { "\(placement.rawValue.capitalized) toast \(number)" }
 	}
 
 	@ObservableState

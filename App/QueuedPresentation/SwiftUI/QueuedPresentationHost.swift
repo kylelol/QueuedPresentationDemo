@@ -64,8 +64,9 @@ private struct QueuedPresentationHost<Intent: QueuedPresentationIntent>: ViewMod
 				ZStack {
 					Color.clear.allowsHitTesting(false).accessibilityHidden(true)
 					if isSelected {
-						ToastLane(queue: queue, placement: .top, declarations: declarations)
-						ToastLane(queue: queue, placement: .bottom, declarations: declarations)
+						ForEach(ToastPlacement.allCases, id: \.self) { placement in
+							ToastLane(queue: queue, placement: placement, declarations: declarations)
+						}
 						if let grant = queue.activeModal {
 							QueuedModalSlot(queue: queue, grant: grant, declaration: declarations[grant.id], visibleOverlayID: $visibleOverlayID)
 								.id(grant.id)

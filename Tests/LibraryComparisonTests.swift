@@ -47,6 +47,135 @@ extension MountedPresenterTests {
 			owned.send(.leave)
 			notices.send(.leave)
 		}
+
+		func run(_ example: LibraryExample) {
+			owned.send(.workspace(.library(.example(example))))
+			notices.send(.workspace(.library(.example(example))))
+		}
+
+		var queues: [OwnedScreenFeature.Queue.State] { [owned.queue, notices.queue] }
+	}
+
+	@Test func threePositionsAppearTogetherAndTheSamePositionTakesTurns() async throws {
+		let pair = Libraries()
+		pair.enter()
+		defer { pair.leave() }
+
+		try await withWindow(pair.pages) { _ in
+			pair.run(.threeAtOnce)
+			try await eventually {
+				pair.queues.allSatisfy { $0.displayedToasts.count == 3 && $0.pending.isEmpty }
+			}
+			for queue in pair.queues {
+				for toast in LibraryToast.simultaneous {
+					#expect(queue.activeToasts[toast.placement]?.intent == .exampleToast(toast))
+				}
+			}
+			let centerA = try #require(pair.owned.queue.activeToasts[.center]?.id)
+			let centerB = try #require(pair.notices.queue.activeToasts[.center]?.id)
+			pair.owned.send(.queue(.finished(centerA)))
+			pair.notices.send(.queue(.finished(centerB)))
+			#expect(pair.queues.allSatisfy { Set($0.activeToasts.keys) == [.top, .bottom] && $0.displayedToasts.count == 2 })
+			await pair.clock.advance(by: OwnedScreenFeature.Queue.toastDuration)
+			try await eventually { pair.queues.allSatisfy { $0.activeToasts.isEmpty } }
+
+			pair.run(.threeInOrder)
+			for (index, toast) in LibraryToast.sequential.enumerated() {
+				let waiting = LibraryToast.sequential.dropFirst(index + 1).map(WorkspaceNotice.exampleToast)
+				try await eventually {
+					pair.queues.allSatisfy {
+						$0.displayedToasts.count == 1 && $0.activeToasts[.bottom]?.intent == .exampleToast(toast)
+							&& $0.pending.map(\.intent) == waiting
+					}
+				}
+				await pair.clock.advance(by: OwnedScreenFeature.Queue.toastDuration)
+			}
+			try await eventually { pair.queues.allSatisfy { $0.displayedToasts.isEmpty && $0.pending.isEmpty } }
+		}
+	}
+
+	// UIKit can present only one native sheet from the test window at a time.
+	@Test(arguments: [true, false], [SheetPredecessor.toast, .history])
+	func sheetWaitsForItsPredecessorAndReleasesOnNativeDismissal(featureOwned: Bool, first: SheetPredecessor) async throws {
+		let pair = Libraries()
+		let queue = featureOwned
+			? pair.owned.scope(state: \.queue, action: \.queue)
+			: pair.notices.scope(state: \.queue, action: \.queue)
+		let page = featureOwned
+			? AnyView(OwnedLibraryPage(screen: pair.owned))
+			: AnyView(NoticeLibraryPage(screen: pair.notices))
+		pair.enter()
+		defer { pair.leave() }
+		try await withWindow(page) { _ in
+			if featureOwned {
+				pair.owned.send(.workspace(.library(.example(.thenSheet(first)))))
+			} else {
+				pair.notices.send(.workspace(.library(.example(.thenSheet(first)))))
+			}
+			try await eventually {
+				guard queue.pending.map(\.intent) == [.exampleSheet(after: first)] else { return false }
+				switch first {
+				case .toast: return queue.displayedToasts.count == 1 && queue.activeModal == nil
+				case .history: return queue.activeModal?.intent == .activityHistory
+				}
+			}
+			let sheetID = try #require(queue.pending.first?.id)
+			#expect(queue.mountedModalID == nil && pair.owned.workspace.library.sheet == nil)
+			switch first {
+			case .toast:
+				await pair.clock.advance(by: OwnedScreenFeature.Queue.toastDuration)
+			case .history:
+				let id = try #require(queue.activeModal?.id)
+				queue.send(.dismissModal(id))
+			}
+			try await eventually {
+				queue.mountedModalID == sheetID && queue.events.contains { $0.request.id == sheetID && $0.phase == .appeared }
+			}
+			#expect(queue.pending.isEmpty && queue.activeToasts.isEmpty)
+			if featureOwned {
+				#expect(pair.owned.workspace.library.sheet?.after == first)
+				pair.owned.send(.workspace(.library(.sheet(.presented(id: sheetID, .done)))))
+			} else {
+				queue.send(.dismissModal(sheetID))
+			}
+			try await eventually { queue.activeModal == nil && queue.mountedModalID == nil }
+			#expect(queue.events.filter { $0.request.id == sheetID && $0.phase == .finished }.count == 1)
+			#expect(!pair.owned.workspace.library.$sheet.hasRequest)
+		}
+	}
+
+	@Test func returningBeforeSheetDismissalFinishesStartsANewEmptyVisit() async throws {
+		let pair = Libraries()
+		pair.enter()
+		defer { pair.leave() }
+		pair.run(.thenSheet(.toast))
+		pair.run(.threeInOrder)
+		try await eventually { pair.queues.allSatisfy { $0.pending.count == 5 } }
+
+		let ownedQueue = pair.owned.scope(state: \.queue, action: \.queue)
+		let noticeQueue = pair.notices.scope(state: \.queue, action: \.queue)
+		for queue in [ownedQueue, noticeQueue] {
+			queue.send(.presentersChanged(Set(queue.pending.map(\.id))))
+			let toast = try #require(queue.activeToasts[.bottom]?.id)
+			queue.send(.finished(toast))
+			let sheet = try #require(queue.activeModal?.id)
+			queue.send(.modalPresenterMounted(sheet))
+		}
+
+		pair.leave()
+		pair.enter()
+		for queue in [ownedQueue, noticeQueue] {
+			let id = try #require(queue.mountedModalID)
+			#expect(queue.visibility == .awaitingDismissal && queue.dismissingModalID == id)
+			queue.send(.finished(id))
+		}
+		try await eventually {
+			pair.queues.allSatisfy { $0.visibility == .selected && $0.pending.isEmpty && $0.events.isEmpty }
+		}
+		#expect(!pair.owned.workspace.library.$sheet.hasRequest)
+		#expect(!pair.owned.workspace.library.$toast.hasRequest)
+		pair.run(.threeAtOnce)
+		try await eventually { pair.queues.allSatisfy { $0.pending.count == 3 } }
 	}
 
 	@Test func libraryPagesAdvanceOnlyTheChosenRowAndRestoreTheInterruptedHeader() async throws {

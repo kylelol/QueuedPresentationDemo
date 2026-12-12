@@ -19,6 +19,8 @@ struct OwnedLibraryFeature: QueuedPresentationProviding {
 		var isOnline = true
 		@ObservationStateIgnored @QueuedPresentation var header: WorkspaceNotice?
 		@ObservationStateIgnored @QueuedPresentation var historyTitle: String?
+		@ObservationStateIgnored @QueuedPresentation var toast: LibraryToast?
+		@ObservationStateIgnored @QueuedPresentation var sheet: SequenceSheetFeature.State?
 	}
 
 	enum Action {
@@ -26,13 +28,21 @@ struct OwnedLibraryFeature: QueuedPresentationProviding {
 		case connectionToggled, urgentUpdate, showHistory
 		case header(QueuedPresentationAction<Never>)
 		case historyTitle(QueuedPresentationAction<Never>)
+		case example(LibraryExample)
+		case requestSheet(after: SheetPredecessor)
+		case toast(QueuedPresentationAction<Never>)
+		case sheet(QueuedPresentationAction<SequenceSheetFeature.Action>)
 	}
 
 	static var presentations: LibraryPresentations<Self> {
 		.init(
 			.scope(state: \.downloads, action: \.downloads) { OwnedDownloadsFeature() },
 			.inline(\.$header, action: \.header, intent: { _, notice in notice }),
-			.overlayAlert(\.$historyTitle, action: \.historyTitle, intent: .activityHistory)
+			.overlayAlert(\.$historyTitle, action: \.historyTitle, intent: .activityHistory),
+			.toast(\.$toast, action: \.toast, intent: { _, toast in .exampleToast(toast) }),
+			.sheet(\.$sheet, action: \.sheet, intent: { _, sheet in .exampleSheet(after: sheet.after) }) {
+				SequenceSheetFeature()
+			}
 		)
 	}
 
@@ -51,11 +61,35 @@ struct OwnedLibraryFeature: QueuedPresentationProviding {
 			case .showHistory:
 				// The title is fixed. The card reads live activity even if it waited behind a toast.
 				state.$historyTitle.request(WorkspaceNotice.activityHistory.title)
-			case .downloads, .header, .historyTitle:
+			case .example(.threeAtOnce):
+				for toast in LibraryToast.simultaneous { state.$toast.append(toast) }
+			case .example(.threeInOrder):
+				for toast in LibraryToast.sequential { state.$toast.append(toast) }
+			case let .example(.thenSheet(first)):
+				switch first {
+				case .toast: state.$toast.append(.beforeSheet)
+				case .history: state.$historyTitle.request(WorkspaceNotice.activityHistory.title)
+				}
+				// Submit in order on two reducer turns. Both requests exist before either view appears.
+				return .send(.requestSheet(after: first))
+			case let .requestSheet(first):
+				state.$sheet.append(.init(after: first))
+			case .downloads, .header, .historyTitle, .toast, .sheet:
 				break
 			}
 			return .none
 		}
+	}
+}
+
+@Reducer
+struct SequenceSheetFeature {
+	@ObservableState struct State: Equatable { let after: SheetPredecessor }
+	enum Action { case done }
+	@Dependency(\.dismiss) var dismiss
+
+	var body: some ReducerOf<Self> {
+		Reduce { _, _ in .run { [dismiss] _ in await dismiss() } }
 	}
 }
 

@@ -24,7 +24,7 @@ extension QueuedPresentationIntent {
 
 enum QueuedPresentationPriority: Sendable { case normal, high }
 
-enum ToastPlacement: String, Hashable, Sendable { case top, bottom }
+enum ToastPlacement: String, CaseIterable, Hashable, Sendable { case top, center, bottom }
 
 enum QueuedPresentationKind: Equatable, Sendable {
 	case sheet, alert, overlayAlert, toast(ToastPlacement), inline(String)

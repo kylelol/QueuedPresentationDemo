@@ -180,7 +180,7 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 			var transitions: [Event] = []
 			var canAdmitModalOrToast = activeModal == nil
 			var grantedToast = false
-			// Pending retains arrival order. Skip occupied edges within each priority.
+			// Pending retains arrival order. Skip occupied toast positions within each priority.
 			// The first pending modal takes precedence over candidates behind it.
 			for priority in [Priority.high, .normal] {
 				for request in pending where request.priority == priority && availablePresenterIDs.contains(request.id) {
@@ -193,7 +193,7 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 						guard canAdmitModalOrToast else { continue }
 						// A toast admitted earlier in this pass gets a chance to display.
 						if request.interruptsVisibleToasts && !grantedToast {
-							for edge in [Placement.top, .bottom] {
+							for edge in Placement.allCases {
 								if let toast = activeToasts.removeValue(forKey: edge) {
 									transitions.append(Event(request: toast, phase: .cancelled))
 								}
@@ -453,7 +453,7 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 			_ = state.release(modal.id)
 			deferred.append(modal)
 		}
-		for edge in [Placement.top, .bottom] {
+		for edge in Placement.allCases {
 			guard let toast = state.activeToasts[edge], !state.availablePresenterIDs.contains(toast.id) else { continue }
 			if state.displayedToasts.contains(toast.id) {
 				// The current visit still owns its presenters until a deferred page switch commits.

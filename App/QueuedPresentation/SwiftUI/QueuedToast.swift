@@ -51,7 +51,7 @@ struct ToastLane<Intent: QueuedPresentationIntent>: View {
 		let view = grant.flatMap { declarations[$0.id] }
 		Color.clear
 			.allowsHitTesting(false)
-			.overlay(alignment: placement == .top ? .top : .bottom) {
+			.overlay(alignment: alignment) {
 				if let grant, let view, view.canRender, let render = view.render {
 					render(PresentationGrant(queue, id: grant.id))
 						.padding(.horizontal)
@@ -69,10 +69,22 @@ struct ToastLane<Intent: QueuedPresentationIntent>: View {
 			.animation(.easeOut(duration: 0.24), value: view?.canRender == true ? grant?.id : nil)
 	}
 
+	private var alignment: Alignment {
+		switch placement {
+		case .top: .top
+		case .center: .center
+		case .bottom: .bottom
+		}
+	}
+
 	private var transition: AnyTransition {
-		let edge: Edge = placement == .top ? .top : .bottom
-		let effect: AnyTransition = reduceMotion ? .opacity : .move(edge: edge).combined(with: .opacity)
-		// On a same-edge handoff the old label clears before the next one fades in.
+		let motion: AnyTransition = switch placement {
+		case .top: .move(edge: .top)
+		case .center: .scale(scale: 0.9)
+		case .bottom: .move(edge: .bottom)
+		}
+		let effect: AnyTransition = reduceMotion ? .opacity : motion.combined(with: .opacity)
+		// On a handoff the old label clears before the next one fades in.
 		return .asymmetric(
 			insertion: effect.animation(.easeOut(duration: 0.24).delay(0.14)),
 			removal: effect.animation(.easeIn(duration: 0.14))

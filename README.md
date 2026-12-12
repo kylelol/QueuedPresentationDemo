@@ -10,6 +10,8 @@ For an agent-led integration, start with the [handoff and acceptance checks](HAN
 
 **Compare the same download library in the first two tabs.** In **Feature-owned**, the download row owns queued state, a toast modifier and its Retry action. In **Notice center**, it requests the same toast through a dependency, awaits Retry and reads inline grants through `@SharedReader`. **Queue lab** keeps the advanced room, sheet, editor and alert examples. [Compare the Swift APIs](COMPARISON.md) · [Run matching scenarios](DEMO.md#compare-the-two-apis) · [Explore Queue lab](DEMO.md#queue-lab)
 
+In either library, scroll to **Queue examples** to compare three simultaneous toasts with three bottom toasts in order. Then try a toast or overlay followed by a native sheet. [Compare how each API requests and closes the sheet](COMPARISON.md#compare-a-toast-or-overlay-followed-by-a-sheet).
+
 ## Add a toast to a feature
 
 Suppose your download client sends `.downloadFinished(fileName)` to a reducer. Give the feature a value to display, an action for that presentation, and a declaration connecting them. `AppPresentation` is the app’s scheduling policy, defined below.
@@ -167,7 +169,7 @@ Text("Room")
     }
 ```
 
-The feature declares `.inline(\.$notice, action: \.notice, intent: { _, notice in .headerNotice(notice) })`. Its intent maps to `.inline("roomHeader")`. That name identifies one location within the screen’s queue. A ready high-priority request can interrupt a normal request there. Equal-priority messages keep their order. To display a second independent inline location, give it its own property, modifier and slot name. Other named locations, toast edges and the modal slot can remain active alongside the header.
+The feature declares `.inline(\.$notice, action: \.notice, intent: { _, notice in .headerNotice(notice) })`. Its intent maps to `.inline("roomHeader")`. That name identifies one location within the screen’s queue. A ready high-priority request can interrupt a normal request there. Equal-priority messages keep their order. To display a second independent inline location, give it its own property, modifier and slot name. Other named locations, toast positions and the modal slot can remain active alongside the header.
 
 The demo sets `expiresWhilePending` to `false` for the offline condition and withdraws the request on reconnect. When the urgent mention ends, the offline message returns only if that request still exists. The host discovers the mounted modifier and the modifier renders the grant locally. [Room header feature](App/Demo/RoomHeaderFeature.swift) · [Header view](App/Demo/RoomHeaderView.swift) · [Screen policy](App/Demo/Presentation/StreamPresentationIntent.swift)
 

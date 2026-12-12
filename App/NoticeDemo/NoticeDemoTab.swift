@@ -49,7 +49,9 @@ private struct NoticeLibraryView: View {
 				if row.state.id != store.downloads.rows.first?.id { Divider() }
 				NoticeDownloadView(store: row)
 			}
+			DownloadHint()
 		}
+		LibraryExamples { store.send(.example($0)) }
 	}
 }
 

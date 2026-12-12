@@ -25,7 +25,7 @@ struct OwnedLibraryPage: View {
 		}
 		.queuedPresentationHost(
 			screen.scope(state: \.queue, action: \.queue),
-			isSelected: screen.queue.visibility == .selected
+			isSelected: screen.queue.visibility != .offscreen
 		)
 	}
 }
@@ -55,7 +55,15 @@ private struct OwnedLibraryView: View {
 				if row.state.id != store.downloads.rows.first?.id { Divider() }
 				OwnedDownloadView(store: row)
 			}
+			DownloadHint()
 		}
+		LibraryExamples { store.send(.example($0)) }
+			.toast(item: $store.scope(\.$toast, action: \.toast)) { toast, dismiss in
+				ActivityToast(message: toast.title, dismiss: dismiss)
+			}
+			.sheet(item: $store.scope(\.$sheet, action: \.sheet)) { sheet in
+				SequenceSheet(after: sheet.after, done: { sheet.send(.done) })
+			}
 	}
 }
 

@@ -12,6 +12,21 @@ Run these steps first in **Feature-owned**, then in **Notice center**. Both foll
 
 Tap **Check file** twice on Field notes, then once on Trail map. Both rows show **Check 1 complete**. The queue shows one waiting request. Tap **Done** on Field notes. Only that row advances to **Check 2 complete**. Switch to **Shared** and back. Both queues open empty, and you can check either file again.
 
+### Try Queue examples in either library
+
+Scroll below Downloads and start with an empty queue. The **Waiting** count shows pending requests only.
+
+| Tap | Expected behavior |
+| --- | --- |
+| **Show 3 toasts at once** | Top, center and bottom appear together. Dismiss the center toast with × and the others keep their own timers. |
+| **Queue 3 bottom toasts** | Toast 1 of 3 appears with two waiting. Each × or four-second timeout advances the queue. |
+| **Toast then sheet** | The sheet appears in the waiting list while the bottom toast is visible. Dismiss the toast or wait for it to expire. |
+| **Overlay then sheet** | Activity history appears first. Tap **Close history** to give the sheet its turn. |
+
+Both sequences end with a native **Sequence complete** sheet. Tap **Done** or swipe down to close it. To see how the queue handles more work, start **Queue 3 bottom toasts** and tap **Toast then sheet** before they finish. The three numbered toasts keep their order.
+
+[Compare the sheet APIs](COMPARISON.md#compare-a-toast-or-overlay-followed-by-a-sheet) · [Shared controls](App/LibraryDemo/LibraryExamples.swift)
+
 ### Try the other components
 
 1. In **Personal**, tap **Fail download** on both files in quick succession. Each failure gets its own bottom toast. Tap **Retry** on the second toast. Only the second file’s retry count increases.
@@ -70,7 +85,7 @@ When the request arrives, the screen sends `.queue(.submit(id: id, intent: notic
 | Visit-scoped inbox, cancellation, and per-request replies | [NoticeVisit.swift](App/NoticeDemo/NoticeVisit.swift) |
 | Inject the dependency, consume requests, and resolve responses | [NoticeScreenFeature.swift](App/NoticeDemo/NoticeScreenFeature.swift) |
 | Read inline messages from the row and library stores | [NoticeDemoTab.swift](App/NoticeDemo/NoticeDemoTab.swift) |
-| Render standard toasts and overlays | [NoticeSlots.swift](App/NoticeDemo/NoticeSlots.swift) |
+| Render standard toasts, overlays and sheets | [NoticeSlots.swift](App/NoticeDemo/NoticeSlots.swift) |
 | Verify local responses, queue ordering, and leaving a workspace | [NoticeDemoTests.swift](Tests/NoticeDemo/NoticeDemoTests.swift) |
 
 ## Queue lab

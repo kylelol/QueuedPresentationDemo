@@ -2,6 +2,16 @@ import ComposableArchitecture
 import SwiftUI
 
 extension View {
+	/// A standard component can use the granted value and close the sheet without a child store.
+	func sheet<Value, Sheet: View>(
+		item: QueuedPresentationScope<Value, Never>, fileID: String = #fileID, line: UInt = #line,
+		@ViewBuilder content: @escaping (Value, @escaping () -> Void) -> Sheet
+	) -> some View {
+		registerQueuedPresentation(item.entries, fileID: fileID, line: line) { value, grant in
+			SheetPresenter(grant: grant) { content(value, grant.dismiss).disabled(grant.dismissal() != nil) }
+		}
+	}
+
 	func sheet<Destination, Action, Sheet: View>(
 		item: QueuedPresentationScope<Destination, Action>, fileID: String = #fileID, line: UInt = #line,
 		@ViewBuilder content: @escaping (Store<Destination, Action>) -> Sheet

@@ -26,6 +26,7 @@ struct NoticeLibraryFeature {
 	enum Action {
 		case downloads(NoticeDownloadsFeature.Action)
 		case connectionToggled, urgentUpdate, showHistory
+		case example(LibraryExample)
 	}
 	@Dependency(\.notices) var notices
 
@@ -38,6 +39,16 @@ struct NoticeLibraryFeature {
 				if state.isOnline { notices.clearOffline() } else { notices.post(.offline) }
 			case .urgentUpdate: notices.post(.urgentUpdate)
 			case .showHistory: notices.post(.activityHistory)
+			case .example(.threeAtOnce):
+				for toast in LibraryToast.simultaneous { notices.post(.exampleToast(toast)) }
+			case .example(.threeInOrder):
+				for toast in LibraryToast.sequential { notices.post(.exampleToast(toast)) }
+			case let .example(.thenSheet(first)):
+				switch first {
+				case .toast: notices.post(.exampleToast(.beforeSheet))
+				case .history: notices.post(.activityHistory)
+				}
+				notices.post(.exampleSheet(after: first))
 			case .downloads: break
 			}
 			return .none

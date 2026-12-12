@@ -54,9 +54,6 @@ struct LibraryPage<Content: View>: View {
 		ScrollView {
 			VStack(alignment: .leading, spacing: 16) {
 				content()
-				Text("Tap Check file twice, then Done to see the next message. Each file has its own inline slot. Both files share the bottom toast.")
-					.font(.footnote)
-					.foregroundStyle(.secondary)
 				ExampleSection("Queue") {
 					LabeledContent("Waiting", value: "\(waiting.count)")
 					ForEach(waiting) { request in

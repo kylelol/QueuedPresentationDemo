@@ -1,6 +1,14 @@
 import SwiftUI
 
 // Pure views keep the comparison about where state, requests and callbacks live.
+struct DownloadHint: View {
+	var body: some View {
+		Text("Tap Check file twice, then Done to see the next message. Each file has its own inline slot. Both files share the bottom toast.")
+			.font(.footnote)
+			.foregroundStyle(.secondary)
+	}
+}
+
 struct LibraryActions: View {
 	let isOnline: Bool
 	let toggleConnection: () -> Void

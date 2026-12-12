@@ -219,23 +219,26 @@ struct PresentationQueueTests {
 		await store.finish()
 	}
 
-	@Test func modalWaitsForBothEdgesAndBlocksLaterEqualPriorityToasts() async {
+	@Test func modalWaitsForAllToastPositionsAndBlocksLaterEqualPriorityToasts() async {
 		let store = makeStore()
 		let top = Request(id: UUID(), kind: .toast(.top), priority: .normal)
+		let center = Request(id: UUID(), kind: .toast(.center), priority: .normal)
 		let bottom = Request(id: UUID(), kind: .toast(.bottom), priority: .normal)
 		let modal = Request(id: UUID(), kind: .alert, priority: .high)
 		let nextTop = Request(id: UUID(), kind: .toast(.top), priority: .high)
 		let nextBottom = Request(id: UUID(), kind: .toast(.bottom), priority: .normal)
-		await setPresenters(top, bottom, modal, nextTop, nextBottom, in: store)
+		await setPresenters(top, center, bottom, modal, nextTop, nextBottom, in: store)
 		await open(top, in: store)
+		await open(center, in: store)
 		await open(bottom, in: store)
 		await enqueue(modal, in: store)
 		await enqueue(nextTop, in: store)
 		await enqueue(nextBottom, in: store)
 
 		await finish(top, in: store)
-		#expect(store.state.activeToasts == [.bottom: bottom])
-		await finish(bottom, granting: modal, in: store)
+		await finish(bottom, in: store)
+		#expect(store.state.activeToasts == [.center: center])
+		await finish(center, granting: modal, in: store)
 		await finish(modal, granting: nextTop, nextBottom, in: store)
 		await finish(nextTop, in: store)
 		await finish(nextBottom, in: store)
@@ -299,12 +302,14 @@ struct PresentationQueueTests {
 	@Test func interruptingSheetCancelsVisibleToastsAndRetainsTheWaitingRequests() async {
 		let store = makeStore()
 		let top = Request(id: UUID(), kind: .toast(.top), priority: .normal)
+		let center = Request(id: UUID(), kind: .toast(.center), priority: .normal)
 		let bottom = Request(id: UUID(), kind: .toast(.bottom), priority: .normal)
 		let nextTop = Request(id: UUID(), kind: .toast(.top), priority: .normal)
 		let alert = Request(id: UUID(), kind: .alert, priority: .normal)
 		let sheet = Request(id: UUID(), kind: .sheet, priority: .high, interruptsVisibleToasts: true)
-		await setPresenters(bottom, top, nextTop, alert, sheet, in: store)
+		await setPresenters(bottom, top, center, nextTop, alert, sheet, in: store)
 		await open(bottom, in: store)
+		await open(center, in: store)
 		await open(top, in: store)
 		await enqueue(nextTop, in: store)
 		await enqueue(alert, in: store)
@@ -313,17 +318,19 @@ struct PresentationQueueTests {
 		await store.send(.requested(sheet)) {
 			$0.deadlines[sheet.id] = deadline
 			$0.deadlines[top.id] = nil
+			$0.deadlines[center.id] = nil
 			$0.deadlines[bottom.id] = nil
 			$0.activeToasts = [:]
 			$0.activeModal = sheet
 			$0.events += [
 				Event(request: sheet, phase: .requested),
 				Event(request: top, phase: .cancelled),
+				Event(request: center, phase: .cancelled),
 				Event(request: bottom, phase: .cancelled),
 				Event(request: sheet, phase: .granted)
 			]
 		}
-		#expect(store.state.invalidatedIDs == [top.id, bottom.id])
+		#expect(store.state.invalidatedIDs == [top.id, center.id, bottom.id])
 		await store.send(.requested(sheet))
 		await store.send(.requested(top))
 		await store.send(.withdrawn(bottom.id))
@@ -692,6 +699,7 @@ private extension StreamPresentationQueue.Request {
 		case .alert: .reconnectChat
 		case .overlayAlert: .reviewUnreadMessages
 		case .toast(.top): .chatSynced
+		case .toast(.center): .exampleToast(.init(placement: .center, number: 1))
 		case .toast(.bottom): .messagePinned
 		case let .inline(slot): .activity(slot)
 		}

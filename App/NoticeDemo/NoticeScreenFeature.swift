@@ -11,6 +11,7 @@ struct NoticeScreenFeature {
 		var workspace: NoticeWorkspaceFeature.State
 		var queue: Queue.State
 		var visitID: UUID?
+		var reenterAfterDismissal = false
 		var history: [DownloadActivity] = []
 
 		init(name: String) {
@@ -45,6 +46,10 @@ struct NoticeScreenFeature {
 		Reduce { state, action in
 			switch action {
 			case .enter:
+				if state.queue.visibility == .awaitingDismissal {
+					state.reenterAfterDismissal = true
+					return .none
+				}
 				guard state.visitID == nil else { return .none }
 				let visit = NoticeVisit(grants: SharedReader(state.queue.$inlineGrants))
 				let id = uuid()
@@ -56,12 +61,20 @@ struct NoticeScreenFeature {
 				}
 
 			case .leave:
+				state.reenterAfterDismissal = false
 				guard state.visitID != nil else { return .none }
 				currentVisit.value?.close()
 				currentVisit.setValue(nil)
 				state.visitID = nil
 				state.queue.visibility = .awaitingDismissal
+				return .send(.queue(state.queue.mountedModalID.map(Queue.Action.dismissModal) ?? .endVisit))
+
+			case .queue(.finished) where state.queue.visibility == .awaitingDismissal && state.queue.mountedModalID == nil:
 				return .send(.queue(.endVisit))
+
+			case .queue(.endVisit) where state.reenterAfterDismissal:
+				state.reenterAfterDismissal = false
+				return .send(.enter)
 
 			case let .received(visit, command):
 				guard state.visitID == visit else { return .none }

@@ -10,7 +10,7 @@ Tap **Fail download** on Field notes, then on Trail map. Tap **Show activity his
 | --- | --- | --- |
 | [Shared rules](App/LibraryDemo/WorkspaceNotice.swift) | A declaration maps a local value to a queue intent. | A dependency accepts the same intent directly. |
 | Row reducer | [OwnedDownloadRow](App/FeatureOwnedDemo/OwnedWorkspaceFeature.swift) owns optional destinations and typed lifecycle actions. | [NoticeDownloadRow](App/NoticeDemo/NoticeWorkspaceFeature.swift) posts or awaits requests and reads its own inline slot. |
-| SwiftUI | [OwnedDownloadView](App/FeatureOwnedDemo/OwnedDemoTab.swift) declares its inline and toast modifiers. | [NoticeDownloadView](App/NoticeDemo/NoticeDemoTab.swift) declares inline layout. [NoticeSlots](App/NoticeDemo/NoticeSlots.swift) supplies the toast and history overlay once per screen. |
+| SwiftUI | [OwnedDownloadView](App/FeatureOwnedDemo/OwnedDemoTab.swift) declares its inline and toast modifiers. | [NoticeDownloadView](App/NoticeDemo/NoticeDemoTab.swift) declares inline layout. [NoticeSlots](App/NoticeDemo/NoticeSlots.swift) supplies toasts, the history overlay and the sheet once per screen. |
 | Screen | [OwnedScreenFeature](App/FeatureOwnedDemo/OwnedScreenFeature.swift) installs the queue and the child presentation declarations. | [NoticeScreenFeature](App/NoticeDemo/NoticeScreenFeature.swift) composes the queue with Scope and connects a visit-scoped client. |
 | Leaving a workspace | The queue ends outstanding entries. Downloads cancels delayed effects. | The screen closes the inbox and resolves waiting calls. Delayed effects still hold the closed client. |
 
@@ -82,6 +82,21 @@ Tap **Check file** twice on one file and once on the other. Both rows can displa
 | Dismiss | `item.dismiss()` | `item.dismiss()` |
 
 Both versions send the same file and number to the scheduler. The feature-owned property also retains waiting entries and receives lifecycle actions. The reader exposes only the currently granted notice. A pending request never becomes visible through either optional value.
+
+## Compare a toast or overlay followed by a sheet
+
+Under **Queue examples**, tap **Toast then sheet** or **Overlay then sheet**. Both reducers request two turns immediately. The queue controls the transition. A normal sheet waits for every visible toast and the current modal to finish. A native sheet keeps its slot until SwiftUI calls `onDismiss`.
+
+| Step | Feature-owned | Notice center |
+| --- | --- | --- |
+| Request the toast | `state.$toast.append(.beforeSheet)` | `notices.post(.exampleToast(.beforeSheet))` |
+| Or request the overlay | `state.$historyTitle.request(WorkspaceNotice.activityHistory.title)` | `notices.post(.activityHistory)` |
+| Request the sheet | The next reducer action calls `state.$sheet.append(.init(after: first))`. | `notices.post(.exampleSheet(after: first))` |
+| Render and close | [The library](App/FeatureOwnedDemo/OwnedDemoTab.swift) scopes a child store. Done sends its `.done` action and the child invokes TCA’s dismiss dependency. | [The screen](App/NoticeDemo/NoticeSlots.swift) supplies the granted request and a dismiss closure to the same sheet view. |
+
+The two three-toast examples differ in placement. Each sends three requests. With `.top`, `.center` and `.bottom`, all three can appear together. With three requests for `.bottom`, each waits for the previous one to leave. The feature-owned modifier reads all occurrences from one property. The notice screen registers one toast modifier for all positions.
+
+[Shared example inputs](App/LibraryDemo/WorkspaceNotice.swift) · [Feature-owned reducer](App/FeatureOwnedDemo/OwnedWorkspaceFeature.swift) · [Notice center reducer](App/NoticeDemo/NoticeWorkspaceFeature.swift)
 
 ## Include the parent wiring in the comparison
 
