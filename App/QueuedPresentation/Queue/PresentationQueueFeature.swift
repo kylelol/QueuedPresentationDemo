@@ -31,7 +31,7 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 	}
 
 	/// A request can win its slot more than once. Each turn has its own callback identity.
-	struct InlineGrant: Equatable {
+	struct InlineGrant: Equatable, Sendable {
 		let id: UUID
 		let request: Request
 		var appeared = false
@@ -81,9 +81,13 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 		let queueID: UUID
 		var visibility: Visibility
 
-		init(queueID: UUID = UUID(), visibility: Visibility = .selected) {
+		init(
+			queueID: UUID = UUID(), visibility: Visibility = .selected,
+			inlineGrants: Shared<[String: InlineGrant]> = Shared(value: [:])
+		) {
 			self.queueID = queueID
 			self.visibility = visibility
+			self._inlineGrants = inlineGrants
 		}
 		// Screen-local occurrence → wrapper identity, retained through native dismissal.
 		var registrations: IdentifiedArrayOf<Registration> = []
@@ -96,7 +100,8 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 		var dismissingModalID: UUID? { modalDismissal == nil ? nil : activeModal?.id }
 		var displayedToasts: Set<UUID> = []
 		var activeToasts: [Placement: Request] = [:]
-		var inlineGrants: [String: InlineGrant] = [:]
+		// The queue is the only writer. A screen can give descendants readers for individual slots.
+		@Shared var inlineGrants: [String: InlineGrant]
 		var activeInline: [String: Request] { inlineGrants.mapValues(\.request) }
 
 		func inlineGrantID(for requestID: UUID) -> UUID? {
@@ -139,7 +144,7 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 				return modal
 			}
 			if let slot = inlineGrants.first(where: { $0.value.request.id == id })?.key {
-				return inlineGrants.removeValue(forKey: slot)?.request
+				return $inlineGrants.withLock { $0.removeValue(forKey: slot)?.request }
 			}
 			guard let edge = activeToasts.first(where: { $0.value.id == id })?.key else { return nil }
 			return activeToasts.removeValue(forKey: edge)
@@ -166,7 +171,7 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 				guard let request = inlineGrants[slot]?.request,
 					  !availablePresenterIDs.contains(request.id) || (request.priority == .normal && urgentSlots.contains(slot))
 				else { return nil }
-				return inlineGrants.removeValue(forKey: slot)?.request
+				return $inlineGrants.withLock { $0.removeValue(forKey: slot)?.request }
 			}
 		}
 
@@ -182,7 +187,7 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 					switch request.kind {
 					case let .inline(slot):
 						guard inlineGrants[slot] == nil else { continue }
-						inlineGrants[slot] = InlineGrant(id: makeGrantID(), request: request)
+						$inlineGrants.withLock { $0[slot] = InlineGrant(id: makeGrantID(), request: request) }
 						transitions.append(Event(request: request, phase: .granted))
 					case .sheet, .alert, .overlayAlert:
 						guard canAdmitModalOrToast else { continue }
@@ -269,7 +274,9 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 				let expiryTimers = state.deadlines.keys.map { Effect<Action>.cancel(id: ExpiryID(queueID: queueID, attemptID: $0)) }
 				let displayTimers = state.displayedToasts.map { Effect<Action>.cancel(id: DisplayID(queueID: queueID, attemptID: $0)) }
 				let completions = state.completionIDs.map { Effect<Action>.send(.delegate(.requestEnded(id: $0, reason: .offscreen))) }
-				state = State(queueID: queueID, visibility: .offscreen)
+				// Readers belong to the screen, so keep their reference across visits.
+				state.$inlineGrants.withLock { $0.removeAll() }
+				state = State(queueID: queueID, visibility: .offscreen, inlineGrants: state.$inlineGrants)
 				return .merge(expiryTimers + displayTimers + completions)
 
 			case .resumeAdmissions:
@@ -318,7 +325,7 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 			case let .inlineAppeared(id, grantID, site):
 				guard let (slot, grant) = state.inlineGrants.first(where: { $0.value.request.id == id }),
 					  grant.id == grantID, !grant.appeared else { return .none }
-				state.inlineGrants[slot]?.appeared = true
+				state.$inlineGrants.withLock { $0[slot]?.appeared = true }
 				return record([Event(request: grant.request, phase: .presenterAttached, modifierSite: site),
 							   Event(request: grant.request, phase: .appeared)], in: &state)
 

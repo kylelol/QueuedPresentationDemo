@@ -8,10 +8,22 @@ struct NoticeScreenFeature {
 	@ObservableState
 	struct State: Equatable {
 		let name: String
-		var workspace = NoticeWorkspaceFeature.State()
-		var queue = Queue.State(visibility: .offscreen)
+		var workspace: NoticeWorkspaceFeature.State
+		var queue: Queue.State
 		var visitID: UUID?
 		var history: [Activity] = []
+
+		init(name: String) {
+			self.name = name
+			let queue = Queue.State(visibility: .offscreen)
+			self.queue = queue
+			// The rows bind their readers during initialization, before the first action.
+			self.workspace = withDependencies {
+				$0.notices = .liveValue.reading(SharedReader(queue.$inlineGrants))
+			} operation: {
+				NoticeWorkspaceFeature.State()
+			}
+		}
 	}
 
 	struct Activity: Equatable, Identifiable {
@@ -39,7 +51,7 @@ struct NoticeScreenFeature {
 			switch action {
 			case .enter:
 				guard state.visitID == nil else { return .none }
-				let visit = NoticeVisit()
+				let visit = NoticeVisit(grants: SharedReader(state.queue.$inlineGrants))
 				let id = uuid()
 				currentVisit.setValue(visit)
 				state.visitID = id

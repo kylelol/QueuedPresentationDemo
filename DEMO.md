@@ -1,10 +1,36 @@
 # Queued presentation demo
 
-Both tabs use the same scheduler. In **Feature-owned**, a child supplies its destination and SwiftUI modifier. In **Notice center**, a child submits a notice to a workspace dependency and the screen supplies a standard component. The child can handle a button tap locally in either version.
+Both tabs use the same scheduler. In **Feature-owned**, a child supplies its destination and SwiftUI modifier. In **Notice center**, a child submits a typed notice through a workspace dependency. The screen renders standard toasts and overlays. A deeply nested child can also read a grant and display a message inside its own layout.
 
 Open [QueuedPresentationDemo.xcodeproj](QueuedPresentationDemo.xcodeproj), select the **QueuedPresentationDemo** scheme and an iPhone simulator, then press **⌘R** to run or **⌘U** to test. The sample targets iOS 18 and uses TCA 1.26.2.
 
 ## Try Notice center
+
+Tap **Check file** twice on Field notes, then once on Trail map. Both rows show **Check 1 complete**. The queue shows one waiting request. Tap **Done** on Field notes. Only that row advances to **Check 2 complete**. Switch to **Shared** and back. Both queues open empty, and you can check either file again.
+
+### Follow an inline message from four levels down
+
+The path is **Screen → Workspace → Library → Downloads → Row**. Each screen creates an independent queue. Its reducer owns a single `@Shared` dictionary of active inline grants. The screen makes a read-only projection available through `\.notices` while constructing its child state. A row binds once, using its file as the slot identifier.
+
+```swift
+// NoticeDownloadRow.State
+@SharedReader var message: WorkspaceNotice?
+
+init(id: String) {
+    @Dependency(\.notices) var notices
+    self.id = id
+    self._message = notices.message(WorkspaceNotice.row(id))
+}
+```
+
+1. On **Check file**, the row reducer calls `notices.post(.fileChecked(file: state.id, number: state.checks))`. The screen receives the request and forwards it to the composed queue.
+2. The row's `.queuedInline(slot:value:)` modifier advertises its location even while `store.message` is nil. A missing row can wait without blocking another file.
+3. When the queue grants the request, `store.message` reads that file's active notice. SwiftUI updates the row. The intermediate features only use ordinary TCA scopes.
+4. **Done** finishes that turn. The same reader immediately reflects the next eligible item or nil. Leaving the workspace clears the dictionary in place, so the reader stays connected for the next visit.
+
+The header uses this same pattern for the offline and urgent messages. The host tracks mount, appearance and dismissal IDs internally. The payload comes from the child store.
+
+### Try the other components
 
 1. In **Personal**, tap **Fail download** on both files in quick succession. Each failure gets its own bottom toast. Tap **Retry** on the second toast. Only the second file’s retry count increases.
 2. Tap **Go offline**, then **Request urgent update**. The same space under the library title now shows the higher-priority update. Tap **Got it** to reveal **Working offline** again. If you reconnect before tapping **Got it**, the offline message has already been withdrawn.
@@ -36,7 +62,8 @@ When the request arrives, the screen sends `.queue(.submit(id: id, intent: notic
 | Notice inputs, slot choice, and priority | [NoticeClient.swift](App/NoticeDemo/NoticeClient.swift) |
 | Visit-scoped inbox, cancellation, and per-request replies | [NoticeVisit.swift](App/NoticeDemo/NoticeVisit.swift) |
 | Inject the dependency, consume requests, and resolve responses | [NoticeScreenFeature.swift](App/NoticeDemo/NoticeScreenFeature.swift) |
-| Bind standard components to the shared toast, overlay, and inline modifiers | [NoticeSlots.swift](App/NoticeDemo/NoticeSlots.swift) |
+| Read an inline message from a row's scoped store | [NoticeDemoTab.swift](App/NoticeDemo/NoticeDemoTab.swift) |
+| Render standard toasts, overlays and the library header | [NoticeSlots.swift](App/NoticeDemo/NoticeSlots.swift) |
 | Verify local responses, queue ordering, and leaving a workspace | [NoticeDemoTests.swift](Tests/NoticeDemo/NoticeDemoTests.swift) |
 
 ## Where to start in Feature-owned

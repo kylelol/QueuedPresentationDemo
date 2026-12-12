@@ -16,6 +16,12 @@ struct NoticeLibraryFeature {
 	@ObservableState struct State: Equatable {
 		var downloads = NoticeDownloadsFeature.State()
 		var isOnline = true
+		@SharedReader var header: WorkspaceNotice?
+
+		init() {
+			@Dependency(\.notices) var notices
+			self._header = notices.message(WorkspaceNotice.header)
+		}
 	}
 	enum Action {
 		case downloads(NoticeDownloadsFeature.Action)
@@ -57,14 +63,26 @@ struct NoticeDownloadRow {
 	@ObservableState struct State: Equatable, Identifiable {
 		let id: String
 		var retries = 0
+		var checks = 0
+		@SharedReader var message: WorkspaceNotice?
+
+		init(id: String) {
+			@Dependency(\.notices) var notices
+			self.id = id
+			self._message = notices.message(WorkspaceNotice.row(id))
+		}
 	}
-	enum Action: Equatable { case failed, delayedFailure, retryTapped }
+	enum Action: Equatable { case checkFile, failed, delayedFailure, retryTapped }
 	@Dependency(\.notices) var notices
 	@Dependency(\.continuousClock) var clock
 
 	var body: some ReducerOf<Self> {
 		Reduce { state, action in
 			switch action {
+			case .checkFile:
+				state.checks += 1
+				notices.post(.fileChecked(file: state.id, number: state.checks))
+				return .none
 			case .failed, .delayedFailure:
 				return .run { [file = state.id, notices, clock] send in
 					if action == .delayedFailure { try await clock.sleep(for: .seconds(3)) }

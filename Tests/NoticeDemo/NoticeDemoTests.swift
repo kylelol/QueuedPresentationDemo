@@ -38,6 +38,92 @@ struct NoticeDemoTests {
 		await store.receive(\.retryTapped) { $0.retries = 1 }
 	}
 
+	@Test func screenTestStoreDrivesARealRowThroughTheQueue() async throws {
+		let store = TestStore(initialState: NoticeScreenFeature.State(name: "Personal")) {
+			NoticeScreenFeature()
+		} withDependencies: {
+			$0.uuid = .incrementing
+			$0.notices = .liveValue
+			$0.presentationClock = AnyClock(TestClock<Duration>())
+		}
+		store.exhaustivity = .off
+		let file = "Field notes.pdf"
+		await store.send(.enter)
+		await store.send(row(file, .checkFile))
+		await store.receive(\.received)
+		await store.receive(\.queue.submit)
+		let request = try #require(store.state.queue.pending.first)
+		let rowReader = try #require(store.state.workspace.library.downloads.rows[id: file]?.$message)
+		#expect(request.intent == .fileChecked(file: file, number: 1))
+		#expect(rowReader.wrappedValue == nil)
+		await store.send(.queue(.presentersChanged([request.id])))
+		#expect(rowReader.wrappedValue == request.intent)
+		await store.send(.queue(.finished(request.id)))
+		await store.receive(\.queue.delegate, .requestEnded(id: request.id, reason: .dismissed))
+		#expect(rowReader.wrappedValue == nil)
+		await store.send(.leave)
+		await store.receive(\.queue.endVisit)
+		await store.finish()
+	}
+
+	@Test func unmountedRowWaitsWhileAnotherRowRendersAndEachSlotKeepsItsOrder() async throws {
+		let store = screen()
+		store.send(.enter)
+		defer { store.send(.leave) }
+		let file = "Field notes.pdf", other = "Trail map.pdf"
+		let rows = store.workspace.library.downloads.rows
+		let first = try #require(rows[id: file]?.$message)
+		let second = try #require(rows[id: other]?.$message)
+		store.send(row(file, .checkFile))
+		store.send(row(file, .checkFile))
+		store.send(row(other, .checkFile))
+		try await waitUntil { store.queue.pending.count == 3 }
+		let requests = store.queue.pending
+		store.send(.queue(.presentersChanged([requests[2].id])))
+		#expect(first.wrappedValue == nil)
+		#expect(second.wrappedValue == .fileChecked(file: other, number: 1))
+		store.send(.queue(.presentersChanged(Set(requests.map(\.id)))))
+		#expect(first.wrappedValue == .fileChecked(file: file, number: 1))
+		#expect(store.queue.pending.map(\.id) == [requests[1].id])
+		store.send(.queue(.finished(requests[0].id)))
+		#expect(first.wrappedValue == .fileChecked(file: file, number: 2))
+		#expect(second.wrappedValue == requests[2].intent)
+		store.send(.queue(.presentersChanged([requests[2].id])))
+		#expect(first.wrappedValue == nil)
+		store.send(.queue(.presentersChanged([requests[1].id, requests[2].id])))
+		#expect(first.wrappedValue == requests[1].intent)
+	}
+
+	@Test func sameFileInTwoWorkspacesHasIndependentReadersThatSurviveAVisitReset() async throws {
+		let a = screen(), b = screen()
+		let file = "Field notes.pdf"
+		let personal = try #require(a.workspace.library.downloads.rows[id: file]?.$message)
+		let shared = try #require(b.workspace.library.downloads.rows[id: file]?.$message)
+		a.send(.enter)
+		b.send(.enter)
+		defer { a.send(.leave); b.send(.leave) }
+		func checkFile(in store: StoreOf<NoticeScreenFeature>) async throws {
+			store.send(row(file, .checkFile))
+			try await waitUntil { store.queue.pending.count == 1 }
+			let id = try #require(store.queue.pending.first?.id)
+			store.send(.queue(.presentersChanged([id])))
+		}
+		try await checkFile(in: a)
+		#expect(personal.wrappedValue == .fileChecked(file: file, number: 1))
+		#expect(shared.wrappedValue == nil)
+		try await checkFile(in: b)
+		a.send(row(file, .checkFile))
+		try await waitUntil { a.queue.pending.count == 1 }
+		a.send(.leave)
+		#expect(personal.wrappedValue == nil && a.queue.pending.isEmpty)
+		#expect(shared.wrappedValue == .fileChecked(file: file, number: 1))
+		a.send(.enter)
+		#expect(personal.wrappedValue == nil)
+		try await checkFile(in: a)
+		#expect(personal.wrappedValue == .fileChecked(file: file, number: 3))
+		#expect(shared.wrappedValue == .fileChecked(file: file, number: 1))
+	}
+
 	@Test func twoRowsReceiveOnlyTheirOwnToastResultAndHistoryWaitsForItsTurn() async throws {
 		let store = screen()
 		store.send(.enter)
@@ -72,15 +158,18 @@ struct NoticeDemoTests {
 		try await waitUntil { store.queue.pending.count == 1 }
 		let offline = try #require(store.queue.pending.first?.id)
 		store.send(.queue(.presentersChanged([offline])))
+		#expect(library.header == .offline)
 		library.send(.urgentUpdate)
 		try await waitUntil { store.queue.pending.count == 1 }
 		let update = try #require(store.queue.pending.first?.id)
 		store.send(.queue(.presentersChanged([offline, update])))
+		#expect(library.header == .urgentUpdate)
 		#expect(store.queue.activeInline[WorkspaceNotice.header]?.intent == .urgentUpdate)
 		#expect(store.queue.pending.map(\.id) == [offline])
 		library.send(.connectionToggled)
 		try await waitUntil { store.queue.pending.isEmpty }
 		store.send(.queue(.finished(update)))
+		#expect(library.header == nil)
 		#expect(store.queue.inlineGrants.isEmpty)
 	}
 

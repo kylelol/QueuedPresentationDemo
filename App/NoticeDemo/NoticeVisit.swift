@@ -16,10 +16,12 @@ final class NoticeVisit: Sendable {
 	}
 
 	let commands: AsyncStream<Command>
+	private let grants: SharedReader<[String: NoticeScreenFeature.Queue.InlineGrant]>
 	private let input: AsyncStream<Command>.Continuation
 	private let replies = LockIsolated(Replies())
 
-	init() {
+	init(grants: SharedReader<[String: NoticeScreenFeature.Queue.InlineGrant]>) {
+		self.grants = grants
 		(commands, input) = AsyncStream.makeStream()
 	}
 
@@ -28,7 +30,7 @@ final class NoticeVisit: Sendable {
 			submit: { [self] notice, site in input.yield(.submit(UUID(), notice, site)) },
 			awaitResponse: { [self] notice, site in await request(notice, site: site) },
 			clearOffline: { [self] in input.yield(.clearOffline) }
-		)
+		).reading(grants)
 	}
 
 	private func request(_ notice: WorkspaceNotice, site: PresentationSource) async -> NoticeOutcome {

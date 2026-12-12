@@ -2,7 +2,14 @@
 
 This standalone SwiftUI/TCA project is a reference for integrating a presentation queue into an existing app. The integration can start with one real screen. The [adoption guide](README.md) shows the complete API using a downloads feature. The [demo walkthrough](DEMO.md) gives the simulator steps for each behavior.
 
-The **Feature-owned** tab is the reference for the integration steps below. For a screen with standardized UI, compare the **Notice center** tab. Its child reducers send typed notices through a dependency scoped to the selected workspace visit. The screen owns the shared components and feeds requests into the same scheduler. Start with the row’s Retry action and follow its response back from the toast. [Notice center walkthrough](DEMO.md#follow-a-retry-from-four-levels-down) · [Separate PoC folder](App/NoticeDemo)
+The **Feature-owned** tab is the reference for the integration steps below. For standardized UI, compare the **Notice center** tab. The screen composes the queue reducer and supplies the request dependency. Follow [an inline message](DEMO.md#follow-an-inline-message-from-four-levels-down) and [a Retry response](DEMO.md#follow-a-retry-from-four-levels-down) through the [separate PoC folder](App/NoticeDemo).
+
+### Notice center ownership
+
+- **Screen lifetime.** Create a fresh queue per workspace. Its `@Shared` inline grants are the sole source for the library header and each row's `@SharedReader`. Install the reader dependency before constructing child state. A reducer dependency override alone runs too late for those initializers.
+- **Visit lifetime.** On entry, give the workspace reducer a new request client attached to the same readers. Capture this client when starting delayed effects. On leave, close the inbox, end waiting calls, cancel timers and clear the grants in place. The next visit reuses the readers and keeps domain data such as retry counts.
+- **View lifetime.** Keep `.queuedInline(slot:value:)` on a stable view, even while the message is nil. The internal host uses IDs for availability and callbacks. The child's scoped store supplies the message. Use a stable per-row ID in the slot name. This demo uses the filename because filenames are unique within a workspace.
+- **Verification.** [NoticeDemoTests](Tests/NoticeDemo/NoticeDemoTests.swift) drives an actual request through a screen `TestStore`, exercises independent workspaces and checks inline ordering, mounting, toast responses and stale effects.
 
 ### Suggested assignment for the integration agent
 

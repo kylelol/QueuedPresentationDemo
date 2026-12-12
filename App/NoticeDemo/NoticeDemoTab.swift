@@ -20,7 +20,9 @@ struct NoticeDemoTab: View {
 				.padding(.vertical, 8)
 
 				List {
-					Section { WorkspaceHeader(store: screen) }
+					Section {
+						WorkspaceHeader(name: screen.name, store: screen.scope(state: \.workspace.library, action: \.workspace.library))
+					}
 					WorkspaceControls(store: screen.scope(state: \.workspace, action: \.workspace))
 					Section("Queue") {
 						LabeledContent("Waiting", value: "\(screen.queue.pending.count)")
@@ -79,27 +81,49 @@ private struct DownloadRows: View {
 	var body: some View {
 		Section {
 			ForEach(store.scope(state: \.rows, action: \.rows)) { row in
-				VStack(alignment: .leading, spacing: 8) {
-					HStack {
-						Text(row.state.id).font(.headline)
-						Spacer()
-						Text("Retries: \(row.retries)").font(.caption).foregroundStyle(.secondary)
-					}
-					HStack {
-						Button("Fail download") { row.send(.failed) }
-							.accessibilityLabel("Fail \(row.state.id)")
-						Button("Fail in 3s") { row.send(.delayedFailure) }
-							.accessibilityLabel("Fail \(row.state.id) in 3 seconds")
-					}
-					.buttonStyle(.bordered)
-					.controlSize(.small)
-				}
-				.padding(.vertical, 4)
+				DownloadRow(store: row)
 			}
 		} header: {
 			Text("Downloads")
 		} footer: {
-			Text("Screen → Workspace → Library → Downloads → Row. Retry is handled by the row that requested the toast.")
+			Text("Tap Check file twice, then Done to see the next message. Each file has its own inline slot. Both files share the bottom toast.")
 		}
+	}
+}
+
+private struct DownloadRow: View {
+	let store: StoreOf<NoticeDownloadRow>
+
+	var body: some View {
+		let file = store.state.id
+		VStack(alignment: .leading, spacing: 8) {
+			HStack {
+				Text(file).font(.headline)
+				Spacer()
+				Text("Retries: \(store.retries)").font(.caption).foregroundStyle(.secondary)
+			}
+			HStack {
+				Button("Check file") { store.send(.checkFile) }
+					.accessibilityLabel("Check \(file)")
+				Button("Fail download") { store.send(.failed) }
+					.accessibilityLabel("Fail \(file)")
+				Button("Fail in 3s") { store.send(.delayedFailure) }
+					.accessibilityLabel("Fail \(file) in 3 seconds")
+			}
+			.queuedInline(slot: WorkspaceNotice.row(file), value: store.message) { controls, item in
+				controls
+				if let item, case let .fileChecked(_, number) = item.value {
+					HStack {
+						Label("Check \(number) complete", systemImage: "checkmark.circle.fill")
+							.font(.subheadline)
+						Spacer()
+						Button("Done", action: item.dismiss).accessibilityLabel("Done with check \(number) for \(file)")
+					}
+				}
+			}
+			.buttonStyle(.bordered)
+			.controlSize(.small)
+		}
+		.padding(.vertical, 4)
 	}
 }

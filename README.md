@@ -8,7 +8,7 @@ To adopt the helper in an existing TCA app, add the [QueuedPresentation sources]
 
 For an agent-led integration, start with the [handoff and acceptance checks](HANDOFF.md#first-integration-in-the-receiving-app). To run the sample, open [QueuedPresentationDemo.xcodeproj](QueuedPresentationDemo.xcodeproj) and follow the [demo walkthrough](DEMO.md).
 
-The sample also includes a **Notice center** tab for apps with standardized components. A download row four scopes below the screen requests a notice through a dependency and handles Retry locally. Both tabs use the same queue and SwiftUI presentation modifiers. [Try the two tabs](DEMO.md#try-notice-center) · [Notice center sources](App/NoticeDemo)
+The **Notice center** tab shows an alternative for standardized components. A download row four scopes below the screen posts a request through `@Dependency(\.notices)`. It reads its own inline message through `@SharedReader` or handles Retry from a screen-level toast. The screen composes the same queue reducer in TCA. [Trace a request from a row](DEMO.md#follow-an-inline-message-from-four-levels-down) · [Notice center sources](App/NoticeDemo)
 
 ## Add a toast to a feature
 
