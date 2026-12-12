@@ -53,7 +53,6 @@ private struct QueuedPresentationHost<Intent: QueuedPresentationIntent>: ViewMod
 	let queue: StoreOf<PresentationQueueFeature<Intent>>
 	let isSelected: Bool
 	@State private var visibleOverlayID: UUID?
-	@State private var isMounted = false
 
 	func body(content: Content) -> some View {
 		content
@@ -62,7 +61,17 @@ private struct QueuedPresentationHost<Intent: QueuedPresentationIntent>: ViewMod
 			.overlayPreferenceValue(QueuedViewsKey.self) { declarations in
 				let presenterIDs: Set<UUID> = isSelected ? Set(declarations.keys) : []
 				ZStack {
-					Color.clear.allowsHitTesting(false).accessibilityHidden(true)
+					// SwiftUI can throttle both onChange and task(id:) during a burst.
+					// Remount only this reporter, keeping the visible presentations alive.
+					Color.clear
+						.allowsHitTesting(false)
+						.accessibilityHidden(true)
+						.task {
+							await Task.yield()
+							guard !Task.isCancelled else { return }
+							report(presenterIDs)
+						}
+						.id(presenterIDs)
 					if isSelected {
 						ForEach(ToastPlacement.allCases, id: \.self) { placement in
 							ToastLane(queue: queue, placement: placement, declarations: declarations)
@@ -73,17 +82,7 @@ private struct QueuedPresentationHost<Intent: QueuedPresentationIntent>: ViewMod
 						}
 					}
 				}
-				.onAppear {
-					isMounted = true
-					report(presenterIDs)
-				}
-				.onChange(of: presenterIDs) { _, ids in
-					if isMounted { report(ids) }
-				}
-				.onDisappear {
-					isMounted = false
-					report([])
-				}
+				.onDisappear { report([]) }
 			}
 			// A host consumes its own preferences, even when another host wraps it.
 			.transformPreference(QueuedViewsKey.self) { $0.removeAll() }

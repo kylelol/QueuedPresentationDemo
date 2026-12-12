@@ -56,6 +56,31 @@ extension MountedPresenterTests {
 		var queues: [OwnedScreenFeature.Queue.State] { [owned.queue, notices.queue] }
 	}
 
+	@Test func noticeCenterReportsEveryPresenterAcrossRepeatedBurstsBeforeAnyToastTimesOut() async throws {
+		let pair = Libraries()
+		let screen = pair.notices
+		screen.send(.enter)
+		defer { screen.send(.leave) }
+
+		try await withWindow(NoticeLibraryPage(screen: screen)) { host in
+			try await eventually { host.viewIfLoaded?.window != nil }
+			// Freeze the toast clock so a timeout can't hide a missed presenter update.
+			for _ in 0..<10 {
+				screen.send(.workspace(.library(.example(.threeAtOnce))))
+				try await eventually {
+					screen.queue.displayedToasts.count == 3 && screen.queue.pending.isEmpty
+				}
+				let toasts = screen.queue.activeToasts
+				#expect(Set(toasts.keys) == [.top, .center, .bottom])
+				#expect(screen.queue.availablePresenterIDs == Set(toasts.values.map(\.id)))
+				for toast in toasts.values {
+					screen.send(.queue(.finished(toast.id)))
+				}
+				try await eventually { screen.queue.availablePresenterIDs.isEmpty }
+			}
+		}
+	}
+
 	@Test func threePositionsAppearTogetherAndTheSamePositionTakesTurns() async throws {
 		let pair = Libraries()
 		pair.enter()
