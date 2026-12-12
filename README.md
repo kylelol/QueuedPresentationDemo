@@ -8,7 +8,7 @@ To adopt the helper in an existing TCA app, add the [QueuedPresentation sources]
 
 For an agent-led integration, start with the [handoff and acceptance checks](HANDOFF.md#first-integration-in-the-receiving-app). To run the sample, open [QueuedPresentationDemo.xcodeproj](QueuedPresentationDemo.xcodeproj) and follow the [demo walkthrough](DEMO.md).
 
-The **Notice center** tab shows an alternative for standardized components. A download row four scopes below the screen posts a request through `@Dependency(\.notices)`. It reads its own inline message through `@SharedReader` or handles Retry from a screen-level toast. The screen composes the same queue reducer in TCA. [Trace a request from a row](DEMO.md#follow-an-inline-message-from-four-levels-down) · [Notice center sources](App/NoticeDemo)
+**Compare the same download library in the first two tabs.** In **Feature-owned**, the download row owns queued state, a toast modifier and its Retry action. In **Notice center**, it requests the same toast through a dependency, awaits Retry and reads inline grants through `@SharedReader`. **Queue lab** keeps the advanced room, sheet, editor and alert examples. [Compare the Swift APIs](COMPARISON.md) · [Run matching scenarios](DEMO.md#compare-the-two-apis) · [Explore Queue lab](DEMO.md#queue-lab)
 
 ## Add a toast to a feature
 

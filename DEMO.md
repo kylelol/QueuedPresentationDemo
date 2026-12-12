@@ -1,12 +1,25 @@
 # Queued presentation demo
 
-Both tabs use the same scheduler. In **Feature-owned**, a child supplies its destination and SwiftUI modifier. In **Notice center**, a child submits a typed notice through a workspace dependency. The screen renders standard toasts and overlays. A deeply nested child can also read a grant and display a message inside its own layout.
+**Feature-owned** and **Notice center** implement the same download library with independent stores. They share [the visual components](App/LibraryDemo/LibraryComponents.swift), [scheduling policy](App/LibraryDemo/WorkspaceNotice.swift) and queue reducer. **Queue lab** contains the original stream rooms, sheets, alerts, editor and mounting demos.
 
 Open [QueuedPresentationDemo.xcodeproj](QueuedPresentationDemo.xcodeproj), select the **QueuedPresentationDemo** scheme and an iPhone simulator, then press **⌘R** to run or **⌘U** to test. The sample targets iOS 18 and uses TCA 1.26.2.
 
-## Try Notice center
+## Compare the two APIs
+
+Run these steps first in **Feature-owned**, then in **Notice center**. Both follow the path **Screen → Workspace → Library → Downloads → Row**. Switching tabs ends the outgoing visit. The tabs have separate retry counts, check counters and activity histories.
+
+[Compare the Swift code side by side](COMPARISON.md) · [Tests that mount both pages](Tests/LibraryComparisonTests.swift)
 
 Tap **Check file** twice on Field notes, then once on Trail map. Both rows show **Check 1 complete**. The queue shows one waiting request. Tap **Done** on Field notes. Only that row advances to **Check 2 complete**. Switch to **Shared** and back. Both queues open empty, and you can check either file again.
+
+### Try the other components
+
+1. In **Personal**, tap **Fail download** on both files in quick succession. Each failure gets its own bottom toast. Tap **Retry** on the second toast. Only the second file’s retry count increases.
+2. Tap **Go offline**, then **Request urgent update**. The same space under the library title now shows the higher-priority update. Tap **Got it** to reveal **Working offline** again. If you reconnect before tapping **Got it**, the offline message has already been withdrawn.
+3. Fail a download and immediately tap **Show activity history**. The overlay waits for the toast to finish. The overlay reads this workspace’s download history, including which file was retried.
+4. Tap **Fail in 3s** in Personal, switch to **Shared**, then return to Personal. The old failure cannot post into either workspace, even if you switch back before the three seconds are up. Existing retry counts and activity records belong to the workspace and survive the switch. Its queue opens empty.
+
+## Inside Notice center
 
 ### Follow an inline message from four levels down
 
@@ -30,13 +43,6 @@ init(id: String) {
 
 The header uses this same pattern for the offline and urgent messages. The host tracks mount, appearance and dismissal IDs internally. The payload comes from the child store.
 
-### Try the other components
-
-1. In **Personal**, tap **Fail download** on both files in quick succession. Each failure gets its own bottom toast. Tap **Retry** on the second toast. Only the second file’s retry count increases.
-2. Tap **Go offline**, then **Request urgent update**. The same space under the library title now shows the higher-priority update. Tap **Got it** to reveal **Working offline** again. If you reconnect before tapping **Got it**, the offline message has already been withdrawn.
-3. Fail a download and immediately tap **Show activity history**. The overlay waits for the toast to finish. The overlay reads this workspace’s download history, including which file was retried.
-4. Tap **Fail in 3s** in Personal, switch to **Shared**, then return to Personal. The old failure cannot post into either workspace, even if you switch back before the three seconds are up. Existing retry counts and activity records belong to the workspace and survive the switch. Its queue opens empty.
-
 ### Follow a Retry from four levels down
 
 The path is **Screen → Workspace → Library → Downloads → Row**. Each level uses ordinary TCA composition. The row captures the client for the current visit when the failure effect starts.
@@ -59,14 +65,17 @@ When the request arrives, the screen sends `.queue(.submit(id: id, intent: notic
 | Responsibility | Source |
 | --- | --- |
 | Child composition, request, and local Retry action | [NoticeWorkspaceFeature.swift](App/NoticeDemo/NoticeWorkspaceFeature.swift) |
-| Notice inputs, slot choice, and priority | [NoticeClient.swift](App/NoticeDemo/NoticeClient.swift) |
+| Notice inputs, slot choice, and priority | [WorkspaceNotice.swift](App/LibraryDemo/WorkspaceNotice.swift) |
+| Request and reader dependency | [NoticeClient.swift](App/NoticeDemo/NoticeClient.swift) |
 | Visit-scoped inbox, cancellation, and per-request replies | [NoticeVisit.swift](App/NoticeDemo/NoticeVisit.swift) |
 | Inject the dependency, consume requests, and resolve responses | [NoticeScreenFeature.swift](App/NoticeDemo/NoticeScreenFeature.swift) |
-| Read an inline message from a row's scoped store | [NoticeDemoTab.swift](App/NoticeDemo/NoticeDemoTab.swift) |
-| Render standard toasts, overlays and the library header | [NoticeSlots.swift](App/NoticeDemo/NoticeSlots.swift) |
+| Read inline messages from the row and library stores | [NoticeDemoTab.swift](App/NoticeDemo/NoticeDemoTab.swift) |
+| Render standard toasts and overlays | [NoticeSlots.swift](App/NoticeDemo/NoticeSlots.swift) |
 | Verify local responses, queue ordering, and leaving a workspace | [NoticeDemoTests.swift](Tests/NoticeDemo/NoticeDemoTests.swift) |
 
-## Where to start in Feature-owned
+## Queue lab
+
+Open **Queue lab** for the remaining walkthroughs. It uses the feature-owned API with the original Room A and Room B examples.
 
 | Layer | What to look for |
 | --- | --- |

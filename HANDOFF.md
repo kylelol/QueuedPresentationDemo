@@ -2,7 +2,9 @@
 
 This standalone SwiftUI/TCA project is a reference for integrating a presentation queue into an existing app. The integration can start with one real screen. The [adoption guide](README.md) shows the complete API using a downloads feature. The [demo walkthrough](DEMO.md) gives the simulator steps for each behavior.
 
-The **Feature-owned** tab is the reference for the integration steps below. For standardized UI, compare the **Notice center** tab. The screen composes the queue reducer and supplies the request dependency. Follow [an inline message](DEMO.md#follow-an-inline-message-from-four-levels-down) and [a Retry response](DEMO.md#follow-a-retry-from-four-levels-down) through the [separate PoC folder](App/NoticeDemo).
+The first two tabs implement identical download libraries. Start with the [API comparison](COMPARISON.md), then compare [Feature-owned](App/FeatureOwnedDemo) with [Notice center](App/NoticeDemo). Their [common components and policy](App/LibraryDemo) are demo code. [LibraryComparisonTests](Tests/LibraryComparisonTests.swift) mounts both pages to catch behavior drift.
+
+The integration steps below use the feature-owned API. Find the full room, editor, native sheet and alert examples in the **Queue lab** tab and [App/Demo](App/Demo). For the dependency version, trace [an inline message](DEMO.md#follow-an-inline-message-from-four-levels-down) and [a Retry response](DEMO.md#follow-a-retry-from-four-levels-down).
 
 ### Notice center ownership
 
@@ -139,10 +141,11 @@ The current adapters cover stored children and identified collections. A future 
 
 ## Where to verify a change
 
-The shared `QueuedPresentationDemo` scheme passed all 98 tests with the inline header on an iPhone 18 Pro simulator running iOS 27.2. The earlier handoff at `17679d4` also verified the README’s Downloads example in a separate app target with a two-request ordering test. Build and test the first integration against the receiving app’s own dependency versions and module graph.
+The shared `QueuedPresentationDemo` scheme passed all 112 tests serially on an iPhone 18 Pro Max simulator running iOS 27.2, including three tests that exercise both download libraries. The earlier handoff at `17679d4` also verified the README’s Downloads example in a separate app target with a two-request ordering test. Build and test the first integration against the receiving app’s own dependency versions and module graph.
 
 | Change | Verification |
 | --- | --- |
+| Matching library behavior, delayed requests and workspace isolation | [LibraryComparisonTests](Tests/LibraryComparisonTests.swift) and [NoticeDemoTests](Tests/NoticeDemo/NoticeDemoTests.swift) |
 | Wrapper phases, deferred construction, stale actions | [QueuedPresentationTests](Tests/QueuedPresentationTests.swift) and [QueuedPresentationActionTests](Tests/QueuedPresentationActionTests.swift) |
 | Admission, deadlines, promotion, timers | [PresentationQueueTests](Tests/PresentationQueueTests.swift) |
 | Identified return routes, preloaded requests, missing owners | [QueuedCompositionTests](Tests/QueuedCompositionTests.swift) |

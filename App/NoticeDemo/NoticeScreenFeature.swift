@@ -11,7 +11,7 @@ struct NoticeScreenFeature {
 		var workspace: NoticeWorkspaceFeature.State
 		var queue: Queue.State
 		var visitID: UUID?
-		var history: [Activity] = []
+		var history: [DownloadActivity] = []
 
 		init(name: String) {
 			self.name = name
@@ -24,11 +24,6 @@ struct NoticeScreenFeature {
 				NoticeWorkspaceFeature.State()
 			}
 		}
-	}
-
-	struct Activity: Equatable, Identifiable {
-		let id: UUID
-		let message: String
 	}
 
 	enum Action {
@@ -77,7 +72,7 @@ struct NoticeScreenFeature {
 						return .none
 					}
 					if case .downloadFailed = notice {
-						state.history.append(Activity(id: uuid(), message: notice.title))
+						state.history.append(DownloadActivity(id: uuid(), message: notice.title))
 					}
 					return .send(.queue(.submit(id: id, intent: notice, source: site)))
 				case let .withdraw(id):
@@ -90,7 +85,7 @@ struct NoticeScreenFeature {
 				guard let toast = state.queue.activeToasts[.bottom], toast.id == id,
 					  state.queue.displayedToasts.contains(id), case let .downloadFailed(file) = toast.intent
 				else { return .none }
-				state.history.append(Activity(id: uuid(), message: "Retried \(file)"))
+				state.history.append(DownloadActivity(id: uuid(), message: "Retried \(file)"))
 				currentVisit.value?.resolve(id, with: .retryTapped)
 				return .send(.queue(.finished(id)))
 

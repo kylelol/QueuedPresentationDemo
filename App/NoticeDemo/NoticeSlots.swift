@@ -29,72 +29,11 @@ struct NoticeSlots: ViewModifier {
 	func body(content: Content) -> some View {
 		content
 			.toast(item: store.slot(.toast(.bottom)) { $0.activeToasts[.bottom] }) { request, dismiss in
-				HStack(spacing: 12) {
-					Image(systemName: "arrow.down.circle").foregroundStyle(.orange)
-					Text(request.intent.title).font(.subheadline.weight(.semibold))
-					Button("Retry") { store.send(.retry(request.id)) }
-						.buttonStyle(.borderedProminent)
-					Button("Dismiss", systemImage: "xmark", action: dismiss)
-						.labelStyle(.iconOnly)
-				}
-				.padding(12)
-				.background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-				.shadow(radius: 4, y: 2)
+				DownloadFailureToast(title: request.intent.title, retry: { store.send(.retry(request.id)) }, dismiss: dismiss)
 			}
-			.overlayAlert(item: store.slot(.overlayAlert, active: \.activeModal)) { _, dismiss in
-				ActivityHistoryCard(store: store, dismiss: dismiss)
+			.overlayAlert(item: store.slot(.overlayAlert, active: \.activeModal)) { request, dismiss in
+				ActivityHistoryCard(title: request.intent.title, history: store.history, dismiss: dismiss)
 			}
 			.queuedPresentationHost(queue, isSelected: store.visitID != nil)
-	}
-}
-
-/// Inline layout belongs to the header. The shared adapter supplies grant-specific callbacks.
-struct WorkspaceHeader: View {
-	let name: String
-	let store: StoreOf<NoticeLibraryFeature>
-
-	var body: some View {
-		Label(name, systemImage: "books.vertical")
-			.font(.headline)
-			.queuedInline(slot: WorkspaceNotice.header, value: store.header) { title, item in
-				VStack(alignment: .leading, spacing: 10) {
-					title
-					if let item {
-						HStack {
-							Label(item.value.title, systemImage: item.value == .offline ? "wifi.slash" : "bell.badge")
-							Spacer()
-							if item.value == .urgentUpdate { Button("Got it", action: item.dismiss) }
-						}
-						.font(.subheadline)
-					}
-				}
-			}
-	}
-}
-
-private struct ActivityHistoryCard: View {
-	let store: StoreOf<NoticeScreenFeature>
-	let dismiss: () -> Void
-
-	var body: some View {
-		VStack(alignment: .leading, spacing: 16) {
-			Text("Activity history").font(.title2.bold())
-			if store.history.isEmpty {
-				Text("No download activity in this workspace yet.").foregroundStyle(.secondary)
-			} else {
-				ScrollView {
-					VStack(alignment: .leading, spacing: 12) {
-						ForEach(store.history.reversed()) { activity in
-							Text(activity.message).frame(maxWidth: .infinity, alignment: .leading)
-						}
-					}
-				}
-				.frame(maxHeight: 220)
-			}
-			Button("Close history", action: dismiss).buttonStyle(.borderedProminent)
-		}
-		.padding(22)
-		.frame(maxWidth: 440, alignment: .leading)
-		.background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
 	}
 }

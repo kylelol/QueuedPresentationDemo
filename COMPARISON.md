@@ -1,0 +1,94 @@
+# One download library, two TCA APIs
+
+Open **Feature-owned**, then **Notice center**. Each tab starts with the same files, controls and queue rules. The stores are independent. The third tab, **Queue lab**, keeps the room examples for native sheets, alerts and editor lifecycles.
+
+## Start with the same gesture
+
+Tap **Fail download** on Field notes, then on Trail map. Tap **Show activity history**. Dismiss the first toast and tap **Retry** on the second. In each tab, only Trail map increments its retry count. The history card waits for both toasts and includes the retry.
+
+| Where to look | Feature-owned | Notice center |
+| --- | --- | --- |
+| [Shared rules](App/LibraryDemo/WorkspaceNotice.swift) | A declaration maps a local value to a queue intent. | A dependency accepts the same intent directly. |
+| Row reducer | [OwnedDownloadRow](App/FeatureOwnedDemo/OwnedWorkspaceFeature.swift) owns optional destinations and typed lifecycle actions. | [NoticeDownloadRow](App/NoticeDemo/NoticeWorkspaceFeature.swift) posts or awaits requests and reads its own inline slot. |
+| SwiftUI | [OwnedDownloadView](App/FeatureOwnedDemo/OwnedDemoTab.swift) declares its inline and toast modifiers. | [NoticeDownloadView](App/NoticeDemo/NoticeDemoTab.swift) declares inline layout. [NoticeSlots](App/NoticeDemo/NoticeSlots.swift) supplies the toast and history overlay once per screen. |
+| Screen | [OwnedScreenFeature](App/FeatureOwnedDemo/OwnedScreenFeature.swift) installs the queue and the child presentation declarations. | [NoticeScreenFeature](App/NoticeDemo/NoticeScreenFeature.swift) composes the queue with Scope and connects a visit-scoped client. |
+| Leaving a workspace | The queue ends outstanding entries. Downloads cancels delayed effects. | The screen closes the inbox and resolves waiting calls. Delayed effects still hold the closed client. |
+
+## Compare Retry
+
+### Feature-owned
+
+The row owns the value and declares how it maps to the shared policy. Each append gets a distinct turn. The modifier sends the button action back to that occurrence.
+
+```swift
+// State
+@ObservationStateIgnored @QueuedPresentation var failure: String?
+
+// Action
+case failure(QueuedPresentationAction<FailureAction>)
+
+// In static presentations
+.toast(\.$failure, action: \.failure, intent: { state, _ in .downloadFailed(file: state.id) })
+
+// In the reducer
+case .failed:
+    let title = WorkspaceNotice.downloadFailed(file: state.id).title
+    state.$failure.append(title)
+    return .send(.activity(title))
+
+case let .failure(.presented(id, .retryTapped)):
+    state.retries += 1
+    state.$failure.remove(id)
+    return .send(.activity("Retried \(state.id)"))
+
+// On the row view
+.toast(item: $store.scope(\.$failure, action: \.failure)) { title, send, dismiss in
+    DownloadFailureToast(title: title, retry: { send(.retryTapped) }, dismiss: dismiss)
+}
+```
+
+The parent downloads reducer records the row’s activity. The library owns the overlay and reads the latest history when the queue grants it.
+
+### Notice center
+
+The row captures the [client](App/NoticeDemo/NoticeClient.swift) when it starts its effect. The screen records activity and renders the standard toast. Retry resumes exactly one call through [NoticeVisit](App/NoticeDemo/NoticeVisit.swift).
+
+```swift
+@Dependency(\.notices) var notices
+
+// In the failure effect
+if await notices.request(.downloadFailed(file: file)) == .retryTapped {
+    await send(.retryTapped)
+}
+
+// In the row reducer
+case .retryTapped:
+    state.retries += 1
+    return .none
+```
+
+The row has no toast property or modifier. The client also returns an end reason for dismissal, expiry or leaving. This row only acts on Retry.
+
+## Compare an inline message
+
+Tap **Check file** twice on one file and once on the other. Both rows can display a message. **Done** advances the selected file. Both implementations keep the view mounted while its value is nil.
+
+| Row code | Feature-owned | Notice center |
+| --- | --- | --- |
+| State | `@ObservationStateIgnored @QueuedPresentation var message: Int?` | `@SharedReader var message: WorkspaceNotice?` |
+| Connect | `.inline(\.$message, action: \.message, intent: { state, number in .fileChecked(file: state.id, number: number) })` | `self._message = notices.message(WorkspaceNotice.row(id))` in the state initializer |
+| Request | `state.$message.append(state.checks)` | `notices.post(.fileChecked(file: state.id, number: state.checks))` |
+| Render | `.queuedInline(item: $store.scope(\.$message, action: \.message))` | `.queuedInline(slot: WorkspaceNotice.row(file), value: store.message)` |
+| Dismiss | `item.dismiss()` | `item.dismiss()` |
+
+Both versions send the same file and number to the scheduler. The feature-owned property also retains waiting entries and receives lifecycle actions. The reader exposes only the currently granted notice. A pending request never becomes visible through either optional value.
+
+## Include the parent wiring in the comparison
+
+Both trees have four levels below the screen. Both need one host per workspace, and both clear their queues on leaving. The shared [workspace picker](App/LibraryDemo/LibraryWorkspaces.swift) sends the same enter and leave actions.
+
+**Feature-owned** uses `.presentationQueue(\.queue, action: \.queue, presentations: Self.presentations)`. Each parent declares its immediate participating children with `.scope` or `.forEach`. These declarations also compose the child reducers. The screen installs `.queuedPresentationHost` directly.
+
+**Notice center** uses `Scope(state: \.queue, action: \.queue) { Queue() }`. The screen supplies readers before initial child state is created, then injects the visit client into the workspace reducer. Intermediate parents use ordinary TCA composition. The screen’s `NoticeSlots` modifier installs the host and owns shared presentation callbacks.
+
+For a new standard failure toast, the dependency version needs only another caller. For a custom destination with its own reducer, lifecycle or view, the feature-owned version puts that work alongside the requesting feature. The [matched tests](Tests/LibraryComparisonTests.swift) exercise both implementations with real SwiftUI hosts.

@@ -656,7 +656,7 @@ struct MountedPresenterTests {
 		}
 	}
 
-	private func withWindow<Root: View>(
+	func withWindow<Root: View>(
 		_ view: Root,
 		perform: (UIHostingController<Root>) async throws -> Void
 	) async throws {
@@ -679,7 +679,7 @@ struct MountedPresenterTests {
 		try await perform(host)
 	}
 
-	private func eventually(_ check: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+	func eventually(_ check: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
 		let clock = ContinuousClock()
 		let deadline = clock.now.advanced(by: .seconds(5))
 		while !check(), clock.now < deadline { try await clock.sleep(for: .milliseconds(20)) }
