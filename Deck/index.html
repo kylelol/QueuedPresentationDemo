@@ -47,7 +47,7 @@
         <div class="intro-copy">
           <p class="eyebrow">iOS architecture</p>
           <h1>Queued<br>presentations<span>.</span></h1>
-          <p class="lead">Two ways to coordinate toasts, sheets, and inline messages in The Composable Architecture.</p>
+          <p class="lead">Two ways to coordinate toasts, sheets, overlays and inline views in The Composable Architecture.</p>
           <div class="legend">
             <a href="#feature-owned"><i class="shape owned"></i>Feature-owned</a>
             <a href="#notice-center"><i class="shape notice"></i>Notice center</a>
@@ -81,29 +81,29 @@ Use the same download library in both tabs for a fair comparison. The illustrati
       </div>
       <aside>Both tabs let the user fail Field notes.pdf, fail Trail map.pdf, then request history. The first toast occupies the bottom position. The second toast and the history overlay wait. The queue assigns each request a distinct identity, even if the same file fails twice.
 
-Dismiss Field notes and retry Trail map. Only Trail map increments its counter. The history overlay then reads the latest activity. These slides hold each step until you click. Native toasts also time out four seconds after appearing.</aside>
+Dismiss Field notes and retry Trail map. Only Trail map increments its counter. The history overlay then reads the latest activity. This example advances on a click. Native toasts also time out four seconds after appearing. In Notice center, the queue holds the position until the exit animation finishes. Only then does the waiting row receive Retry.</aside>
     </section>
 
-    <section id="queue" class="slide" data-name="The screen decides when">
+    <section id="queue" class="slide" data-name="The queue decides when">
       <div class="layout stack-layout">
         <div><p class="eyebrow">Shared design</p>
-          <h2>The screen decides when<span>.</span></h2>
-          <p class="lead">Both approaches use the same TCA queue reducer. A request can wait until its view is mounted and its spot is free.</p>
+          <h2>The queue decides when<span>.</span></h2>
+          <p class="lead">Each screen has its own TCA queue. A slot is a place in the UI, like the bottom toast position or a message inside a row.</p>
         </div>
         <ol class="path">
           <li><div class="path-icon lavender"><svg><use href="#file"/></svg></div>
             <h3>The feature asks</h3><p>A tap or a background effect asks to show a specific message or destination.</p></li>
           <li><div class="path-icon blue"><svg><use href="#queue"/></svg></div>
-            <h3>The queue decides</h3><p>High priority goes first. Ready requests of equal priority keep their order within a slot.</p></li>
+            <h3>The queue decides</h3><p>The queue skips unavailable slots. Priority comes first, then arrival order for each slot.</p></li>
           <li><div class="path-icon mint"><svg><use href="#view"/></svg></div>
-            <h3>SwiftUI renders</h3><p>The host tracks mounted views. A granted view appears and its result goes back to the requester.</p></li>
+            <h3>SwiftUI renders</h3><p>A view shows the item the queue selects. It reports when the item appears and what the user does.</p></li>
         </ol>
       </div>
-      <aside>Both demos compose the same TCA queue reducer into each screen. The queue tracks pending requests separately from active grants. A grant means permission to show. SwiftUI reports actual appearance separately.
+      <aside>Both approaches compose the same queue reducer into each screen. A grant gives a request permission to appear. The actual appearance is a separate event, which matters when a display timer should start.
 
-For example, a high-priority update takes the header slot ahead of an offline banner. The banner can resume if the device is still offline.
+Feature-owned collects child view declarations in a screen host. In Notice center, each renderer registers its own location and reads only the item selected for that slot. Both can skip a missing renderer. When it returns, the queue considers its waiting requests in priority order.
 
-The host gathers declarations from mounted views. A missing view can be skipped and reconsidered in priority order if it mounts before expiry. Most requests expire after 60 seconds pending. A persistent condition like being offline stays eligible until cleared. Inline content renders where the child placed it.</aside>
+Most requests expire after 60 seconds of waiting. A persistent condition such as being offline stays eligible until it clears.</aside>
     </section>
 
     <section id="feature-owned" data-name="Feature-owned" class="slide architecture feature">
@@ -133,40 +133,120 @@ Use the View and Parent tabs. Each parent registers its immediate children with 
         <div>
           <p class="eyebrow"><i class="shape notice"></i>Approach B</p>
           <h2>Notice center<span>.</span></h2>
-          <p class="lead">The row asks for a standard toast. The screen supplies the view.</p>
+          <p class="lead">A row requests a toast. The workspace renders it. The queue decides when it leaves.</p>
           <ul class="explain">
-            <li><strong>Send an intent.</strong> Post or await a result through a dependency for this workspace visit.</li>
-            <li><strong>Respond locally.</strong> Retry resumes one request. The row handles the action without tracking a toast ID.</li>
+            <li><strong>Ask through a dependency.</strong> Use <code>post</code> for a one-way notice or <code>request</code> to await an outcome.</li>
+            <li><strong>Reply after exit.</strong> Once the toast animates out, only the row that requested it receives Retry.</li>
           </ul>
         </div>
         <div class="snippet" data-code="notices">
-          <div class="code-tabs" role="group" aria-label="Notice center code"><button data-tab="row" aria-pressed="true">Row</button><button data-tab="view" aria-pressed="false">View</button><button data-tab="parent" aria-pressed="false">Parent</button></div>
+          <div class="code-tabs" role="group" aria-label="Notice center code"><button data-tab="row" aria-pressed="true">Row</button><button data-tab="view" aria-pressed="false">View</button><button data-tab="parent" aria-pressed="false">Parent</button><button data-tab="screen" aria-pressed="false">Screen</button></div>
           <pre aria-label="Notice center Swift excerpts"><code></code></pre>
           <p class="code-foot"></p>
         </div>
       </div>
-      <aside>The notices dependency is a channel into the screen. The screen still owns and composes the TCA queue. The visit client submits commands through an inbox and associates an awaiting request with its response. Dismissal, expiration and leaving also end a waiting call.
+      <aside>The row captures the client for this workspace visit. An awaited request has its own identity, even when two rows submit identical content. A one-way post follows the component’s duplicate policy. For example, two history posts can share one card.
 
-NoticeSlots registers a standard toast, history overlay and sheet once per screen. Existing components are cheap to request from another row. A new component or button outcome needs a corresponding change to the shared contract and screen renderer.</aside>
+Use the View tab to show the workspace’s bottom toast slot. The toast sends a typed event for its current turn. The queue accepts Retry only for a visible failure toast and removes the visible value. It keeps the slot occupied until the animation reports completion. A native sheet waits for onDismiss.
+
+Use Parent to show the queue and workspace scopes and injection of the visit client. Screen shows how the parent publishes visible items to shared state and attaches the floating components. Notice center needs no custom SwiftUI environment key or presentation host. The workspace draws floating components, while the library and rows handle their own inline layouts.</aside>
     </section>
 
     <section id="inline" class="slide" data-name="Inline content four levels down">
       <div class="layout stack-layout">
         <div><p class="eyebrow">Nested features</p>
           <h2>Four levels down<span>.</span></h2>
-          <p class="lead">“Check file” shows a message inside the row. Each file has its own slot, so two rows can show a result at the same time.</p>
+          <p class="lead">Each file has its own inline slot. Two rows can show results at once. Neither needs a queue store passed down the view tree.</p>
         </div>
         <ol class="tree" aria-label="Reducer hierarchy"><li>Screen</li><li>Workspace</li><li>Library</li><li>Downloads</li><li>Row</li></ol>
         <div class="twins">
           <div><h3><i class="shape owned"></i>Feature-owned</h3>
-            <p>The row appends a check result to its local wrapper. Its inline modifier renders the granted value and dismisses that occurrence.</p></div>
+            <p>The row keeps its own waiting results. Its inline modifier renders one result and lets the row dismiss that occurrence.</p></div>
           <div><h3><i class="shape notice"></i>Notice center</h3>
-            <p>The row posts the result and reads just its slot through <code>@SharedReader</code>. The screen writes the grants. The row still controls layout.</p></div>
+            <p>The row reads its file’s <code>@NoticeSlot</code> and lays out the result. Done reports a tap. The queue advances that file alone.</p></div>
         </div>
       </div>
-      <aside>Intermediate views never need to forward a queue store. In Feature-owned, the row uses its own scoped store. In Notice center, the screen creates the shared grants dictionary and injects its reader before constructing child state. Each row binds once using the file as the slot key. The dependency used for sending commands is injected for the current visit.
+      <aside>The same hierarchy can distribute rendering across several levels. The workspace draws toasts, the overlay and the sheet. The library renders its header. Downloads can switch a hint for a tip. Each row renders its own file check.
 
-Try Check file twice on Field notes and once on Trail map. Both rows show Check 1. Only Field notes has a second check waiting. Done advances that row alone. Keep the inline modifier mounted even when its value is nil.</aside>
+In Notice center the screen publishes only visible grants into a screen-local @Shared dictionary. It installs the reader dependency before constructing child state. @NoticeSlot wraps a SharedReader for a single location. The row uses its file identifier as part of the slot key. Intermediate parents use ordinary TCA scopes.
+
+Try Check file twice on Field notes and once on Trail map. Both show Check 1. Tapping Done on Field notes shows Check 2 while Trail map stays put.</aside>
+    </section>
+
+    <section id="tips" class="slide" data-name="Two tips, one inline slot">
+      <div class="layout split">
+        <div>
+          <p class="eyebrow"><i class="shape notice"></i>Notice center · Live timing</p>
+          <h2>Two tips.<br>One inline slot<span>.</span></h2>
+          <p class="lead">The Downloads section swaps its usual hint for a tip. The queue starts a five-second timer when the tip appears.</p>
+          <p class="instruction">Queue two tips. Tap Done on the first and let the second time out. Watch the hint return for one second between them.</p>
+        </div>
+        <div class="demo-area">
+          <div class="sample tip-demo" id="tip-demo" aria-label="Inline download tip simulation">
+            <div class="sample-title">
+              <strong>Downloads</strong>
+              <button class="reset" id="tip-reset"><svg><use href="#again"/></svg>Reset</button>
+            </div>
+            <div class="file"><svg><use href="#file"/></svg>Field notes.pdf<span>Ready</span></div>
+            <div class="tip-location">
+              <div class="tip-head"><strong id="tip-name">Download hint</strong><span id="tip-clock" aria-hidden="true"></span></div>
+              <div class="tip-content">
+                <p id="tip-message">Each file shows its own check result. Both files share the bottom toast.</p>
+                <button id="tip-done" hidden>Done</button>
+              </div>
+              <div class="tip-meter" aria-hidden="true"><i></i></div>
+            </div>
+            <div class="tip-results">
+              <div><span>Waiting</span><strong id="tip-wait">0</strong></div>
+              <div><span>Last tip</span><strong id="tip-outcome">None yet</strong></div>
+            </div>
+            <button id="tip-start">Queue two tips</button>
+            <div class="tip-print">
+              <div><strong>First tip</strong><span>Done tapped</span></div>
+              <div><strong>Usual hint</strong><span>Visible for 1 second</span></div>
+              <div><strong>Second tip</strong><span>Timed out after 5 seconds</span></div>
+            </div>
+            <div class="sr-only" role="status" id="tip-status"></div>
+          </div>
+          <p class="caption">Interactive example · Uses the app’s timing</p>
+        </div>
+      </div>
+      <aside>In the app, press Queue download tip twice. The slide batches those presses. A plain SwiftUI if statement chooses between two child views. The surrounding Downloads section stays mounted the entire time.
+
+Tap Done on the first tip. The queue accepts the tap, replaces the tip with the normal hint and starts the one-second cooldown for that slot. Other locations can still show content. Let the next tip run for five seconds. Notice how Last tip changes from Done tapped to Timed out.
+
+The requester awaits one result per request. The child never schedules a timer or selects the next tip. Reset restarts this browser illustration.</aside>
+    </section>
+
+    <section id="slot" class="slide architecture center" data-name="How Done reaches the queue">
+      <div class="layout split">
+        <div>
+          <p class="eyebrow"><i class="shape notice"></i>Notice center · SwiftUI</p>
+          <h2>Where does Done go<span>?</span></h2>
+          <p class="lead">The child reducer sends the tap through the visit client to the queue.</p>
+          <ul class="explain">
+            <li><strong>Read one slot.</strong> <code>@NoticeSlot</code> uses a <code>SharedReader</code> to show the current tip through the child’s own store.</li>
+            <li><strong>End one turn.</strong> The queue ignores stale taps and tells the waiting caller how its tip ended.</li>
+          </ul>
+        </div>
+        <div class="snippet" data-code="tip">
+          <div class="code-tabs" role="group" aria-label="Inline slot code">
+            <button data-tab="view" aria-pressed="true">View</button>
+            <button data-tab="state" aria-pressed="false">State</button>
+            <button data-tab="event" aria-pressed="false">Event</button>
+            <button data-tab="result" aria-pressed="false">Result</button>
+          </div>
+          <pre aria-label="Download tip Swift excerpts"><code></code></pre>
+          <p class="code-foot"></p>
+        </div>
+      </div>
+      <aside>View shows the entire swap. Attach .noticeSlot to the stable section around the two branches. This tells the queue the spot is available even when no tip is visible. Keep .id outside .onAppear so every replacement reports a fresh appearance.
+
+State shows where the value comes from. The screen publishes visible items. The wrapper selects this location with a SharedReader. The view can read the value and send events for that turn. There is no public dismiss command for the requesting feature.
+
+Event follows the tap into the child’s .notice action. The reducer forwards it through notices.report to the visit inbox, then the screen sends it to the queue. The queue checks that the turn is current, has appeared and accepts this response. A swipe, a button and a timeout cannot each finish the same turn.
+
+Result shows the waiting effect. The visit matches the queue’s terminal event to that call. Cancelling the effect stops listening. The accepted presentation keeps its turn, with no remaining caller to receive an interaction.</aside>
     </section>
 
     <section id="playground" class="slide" data-name="Try the queue rules">
@@ -179,6 +259,7 @@ Try Check file twice on Field notes and once on Trail map. Both rows show Check 
             <button data-mode="bottom" aria-pressed="false">One position</button>
             <button data-mode="toast" aria-pressed="false">Toast then sheet</button>
             <button data-mode="overlay" aria-pressed="false">Overlay then sheet</button>
+            <button data-mode="priority" aria-pressed="false">Urgent update over offline banner</button>
           </div>
           <p id="scenario-copy" class="instruction"></p>
         </div>
@@ -193,7 +274,9 @@ Try Check file twice on Field notes and once on Trail map. Both rows show Check 
       </div>
       <aside>These examples use the same rules in both native tabs. Dismiss any one of three simultaneous toasts. The other two keep their own positions. Now try one position. All three compete for the bottom, so they take turns.
 
-A normal sheet waits for occupied toast positions and the current modal to clear. The overlay and sheet share that modal slot. The app releases a native sheet on actual dismissal. Queue lab also demonstrates an explicit interruption policy for an urgent sheet. Higher priority alone does not cancel visible toasts.</aside>
+Choose Urgent update to see an offline header yield to a higher priority message. Got it restores the banner if the device is still offline. Reconnect while the update is visible and the queue has no offline message to restore.
+
+A normal sheet waits for occupied toast positions and the current modal to clear. The history overlay and sheet share one modal slot. In Notice center, the queue waits for the toast animation or overlay removal to finish. A sheet holds its turn through the native onDismiss callback. Queue lab also demonstrates an explicit interruption policy for an urgent sheet. Higher priority alone does not cancel visible toasts.</aside>
     </section>
 
     <section id="isolation" class="slide" data-name="Workspace isolation">
@@ -222,16 +305,16 @@ This isolation is a deliberate product policy. A product that must preserve noti
           <thead><tr><th scope="col">Decision</th><th scope="col"><i class="shape owned"></i>Feature-owned</th><th scope="col"><i class="shape notice"></i>Notice center</th></tr></thead>
           <tbody>
             <tr><th scope="row">Another caller</th><td>Add state, actions, a route and a modifier to the child.</td><td>Post or await an existing notice from the new caller.</td></tr>
-            <tr><th scope="row">Parent setup</th><td>Register participating children at each level. Install one host per screen.</td><td>Use standard scopes. Set up readers, a client and shared views on the screen.</td></tr>
-            <tr><th scope="row">Custom UI</th><td>The child can supply a custom view or a sheet with its own reducer.</td><td>A new component needs a shared intent and a screen renderer.</td></tr>
-            <tr><th scope="row">Responses</th><td>Typed actions expose queue phases and the exact occurrence.</td><td>The caller awaits an outcome. The client tracks matching and cancellation.</td></tr>
-            <tr><th scope="row">Testing</th><td>Assert child state and lifecycle actions, then verify the composed queue.</td><td>Stub the client for row tests. Exercise the real inbox in a screen test.</td></tr>
+            <tr><th scope="row">Parent setup</th><td>Register child routes at each level and install a screen host.</td><td>Use ordinary scopes, shared readers and a visit client. No custom SwiftUI environment.</td></tr>
+            <tr><th scope="row">New UI</th><td>The child supplies a custom view or a sheet with its own reducer.</td><td>Define a shared intent and policy. Mount the slot wherever it belongs.</td></tr>
+            <tr><th scope="row">Dismissal</th><td>The child can dismiss an occurrence and observe lifecycle actions.</td><td>The queue handles gestures, timeouts and exit. The caller awaits an outcome.</td></tr>
+            <tr><th scope="row">Testing</th><td>Assert child state and lifecycle actions, then verify the composed queue.</td><td>Stub the client for a row. Test the real inbox, clock and queue together.</td></tr>
           </tbody>
         </table>
       </div>
-      <aside>The shortest row snippet does not measure total complexity. Feature-owned puts more declarations around each child and keeps custom behavior discoverable there. Notice center moves that work into a reusable set of components, their response vocabulary and a client whose lifetime must be managed.
+      <aside>A short request shifts work elsewhere. In Notice center the team defines a shared intent, accepted interactions and timing policy. Each new location needs a reader, a stable mount point and an event route. Once the location exists, many features can request it.
 
-Both queues are reducers and can be exercised from the screen. A stubbed dependency only proves what the caller requested. The native comparison tests mount SwiftUI hosts to cover what appears and which button actually fires.</aside>
+Both queues are reducers and can be exercised from the screen. A stubbed dependency only proves what the caller requested. The comparison tests mount both SwiftUI pages. They exercise repeated toast bursts, the one-second cooldown, stale callbacks and a sheet that finishes dismissing during a workspace switch.</aside>
     </section>
 
     <section id="pilot" class="slide" data-name="Recommended pilot">
@@ -239,26 +322,26 @@ Both queues are reducers and can be exercised from the screen. A stubbed depende
         <div>
           <p class="eyebrow">Recommendation</p>
           <h2>Pilot Notice center for shared UI<span>.</span></h2>
-          <p class="lead">Start with one screen that reuses the same toast, inline message, and history overlay across features.</p>
+          <p class="lead">Try a shared toast and a nested inline slot on one screen. Let each view own its layout and the queue own dismissal.</p>
           <p class="instruction">Keep Feature-owned for a custom flow like an editor sheet with its own state and effects.</p>
         </div>
         <div class="checklist">
           <h3>What the pilot should prove</h3>
           <ul>
-            <li><svg><use href="#tick"/></svg>Another row can request a standard toast without adding parent routes.</li>
-            <li><svg><use href="#tick"/></svg>Retry reaches exactly one file, even when two failures arrive together.</li>
+            <li><svg><use href="#tick"/></svg>A nested row renders its slot without passing a queue store through every parent.</li>
+            <li><svg><use href="#tick"/></svg>Each tap or timeout ends one turn. Late gestures leave the next item alone.</li>
             <li><svg><use href="#tick"/></svg>Leaving clears queued work and prevents late messages on return.</li>
           </ul>
           <button class="revisit" data-go="tradeoffs">Review tradeoffs</button>
         </div>
       </div>
-      <aside>This is a recommendation for the standardized components in the proposed product. The two tabs are separate prototypes. A single screen combining both APIs would need explicit integration so only one queue controls admission.
+      <aside>This is a recommendation for the standardized components in the proposed product. The two iOS tabs are separate prototypes. A single screen combining both APIs would need explicit integration so only one queue controls admission.
 
 The decision after the pilot is whether the shared vocabulary stays small as real interactions arrive. If the next component needs custom state, long-running work or detailed lifecycle events, compare the feature-owned version before expanding the shared contract.</aside>
     </section>
   </main>
   <footer>
-    <div class="pager"><div class="count"><span id="current">01</span><span class="slash">/</span><span id="total">10</span></div><div id="progress" aria-label="Go to slide"></div></div>
+    <div class="pager"><div class="count"><span id="current">01</span><span class="slash">/</span><span id="total">12</span></div><div id="progress" aria-label="Go to slide"></div></div>
     <div class="tools">
       <button id="speaker" title="Speaker notes (N)" aria-label="Speaker notes" aria-haspopup="dialog"><svg><use href="#notes"/></svg><span>Notes</span></button>
       <button id="previous" class="circle" title="Previous slide" aria-label="Previous slide" disabled><svg><use href="#back"/></svg></button>

@@ -28,6 +28,7 @@ $("#total").textContent = number(slides.length);
 
 function present() {
   const i = slides.findIndex(s => "#" + s.id === location.hash);
+  if (slides[current].id === "tips" && i !== current) resetTips();
   current = Math.max(0, i);
   const slide = slides[current];
   slides.forEach(s => s.classList.toggle("active", s === slide));
@@ -154,16 +155,18 @@ case let .failure(.presented(id, .retryTapped)):
     dismiss: dismiss
   )
 }`, "OwnedDownloadView · Swift excerpt"],
-    parent: [String.raw`// Downloads registers its rows
+    parent: [String.raw`// Each parent registers its children
 .forEach(\.rows, action: \.rows) {
   OwnedDownloadRow()
 }
 
-// Screen installs the queue and routes
-.presentationQueue(
-  \.queue, action: \.queue,
-  presentations: Self.presentations
-)`, "OwnedDownloadsFeature + OwnedScreenFeature"]
+.presentationQueue(\.queue, action: \.queue,
+  presentations: Self.presentations)
+
+.queuedPresentationHost(
+  screen.scope(state: \.queue, action: \.queue),
+  isSelected: screen.queue.visibility != .offscreen
+)`, "Downloads, screen reducer and screen view"]
   },
   notices: {
     row: [String.raw`@Dependency(\.notices) var notices
@@ -178,18 +181,19 @@ if await notices.request(
 // In the row’s reducer
 case .retryTapped:
   state.retries += 1`, "NoticeDownloadRow · Swift excerpts"],
-    view: [String.raw`// The screen supplies the presentation
-DownloadFailureToast(
-  title: request.intent.title,
-  retry: {
-    store.send(.retry(request.id))
-  },
-  dismiss: dismiss
-)
+    view: [String.raw`// Workspace view
+.overlay(alignment: .bottom) {
+  NoticeToast(item: store.presented(\.$bottom),
+              placement: .bottom)
+}
+.noticeSlot(store, \.$bottom)
 
-// One host per workspace
-.queuedPresentationHost(queue,
-  isSelected: queue.visibility != .offscreen)`, "NoticeSlots · Swift excerpts"],
+// Inside NoticeToast
+DownloadFailureToast(
+  title: toast.value.title,
+  retry: { toast.send(.retryTapped) },
+  dismiss: { toast.send(.closeTapped) }
+)`, "NoticeSlots + NoticeToast · Swift excerpts"],
     parent: [String.raw`// The screen composes the queue
 Scope(state: \.queue, action: \.queue) {
   Queue()
@@ -201,7 +205,67 @@ Scope(state: \.workspace, action: \.workspace) {
 }
 .transformDependency(\.notices) {
   $0 = currentVisit.value?.client ?? .liveValue
-}`, "NoticeScreenFeature · Swift excerpt"]
+}`, "NoticeScreenFeature · Swift excerpt"],
+    screen: [String.raw`// Screen state and reducer
+@Shared var grants: NoticeGrants
+
+if case .queue = action {
+  state.publishGrants()
+}
+
+// Only floating components live here
+.modifier(NoticeSlots(
+  store: workspace,
+  history: screen.history
+))`, "NoticeScreenFeature + NoticeLibraryPage"]
+  },
+  tip: {
+    view: [String.raw`// Inside the Downloads section
+if let tip = store.presented(\.$tip) {
+  DownloadTip { tip.send(.doneTapped) }
+    .onAppear { tip.appeared() }
+    .id(tip.id)
+} else {
+  DownloadHint()
+}
+
+// On the surrounding section
+.noticeSlot(store, \.$tip)`, "NoticeDownloadsView · Swift excerpts"],
+    state: [String.raw`// Downloads state
+@ObservationStateIgnored
+@NoticeSlot(.inline(WorkspaceNotice.tip))
+var tip: WorkspaceNotice?
+
+// Inside the property wrapper
+private let reader: SharedReader<NoticeGrant?>
+
+// Inside the screen’s client
+client.reader = { kind in
+  grants.read { $0[kind] }
+}`, "NoticeDownloadsFeature + NoticeSlot + NoticeClient"],
+    event: [String.raw`// In the view
+tip.send(.doneTapped)
+
+// Local action and reducer
+case notice(NoticeQueue.SlotEvent)
+
+case let .notice(event):
+  notices.report(event)
+
+// The screen receives the event
+case let .slot(event):
+  return .send(.queue(.slot(event)))`, "Downloads view, child reducer and screen reducer"],
+    result: [String.raw`// The requesting effect
+let result = await notices.request(.downloadTip)
+guard !Task.isCancelled,
+      result != .ended(.offscreen) else {
+  return
+}
+await send(.tipEnded(result))
+
+// The queue returns one outcome
+// .ended(.dismissed) or .ended(.timedOut)
+// for the two paths shown here.`, "NoticeDownloadsFeature · Swift excerpt"]
   }
 };
 $$(".snippet").forEach(panel => {
@@ -215,13 +279,28 @@ $$(".snippet").forEach(panel => {
     const [text, label] = source[panel.dataset.code][tab.dataset.tab];
     const code = $("code", panel);
     code.textContent = text;
-    code.innerHTML = code.innerHTML.replace(/(\/\/[^\n]*)|(@\w+|\b(?:if|case|let|in|var|await)\b)|(\.[a-zA-Z]+|\b[A-Z]\w+\b)/g,
+    code.innerHTML = code.innerHTML.replace(/(\/\/[^\n]*)|(@\w+|\b(?:if|case|let|in|var|await|guard|else|return|private)\b)|(\.[a-zA-Z]+|\b[A-Z]\w+\b)/g,
       (match, comment, keyword) => '<span class="' + (comment ? "comment" : keyword ? "keyword" : "token") + '">' + match + "</span>");
     $(".code-foot", panel).textContent = label;
   }
   tabs.forEach(t => t.onclick = () => select(t));
   select(tabs[0]);
 });
+
+// The queue in the app waits for an exit callback before releasing a floating slot.
+// Ignore completion if Replay or a different scenario already replaced the view.
+async function leaveSlot(view, complete) {
+  if (view.inert) return;
+  const focusWasInside = view.contains(document.activeElement);
+  view.inert = true;
+  if (view.animate && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    const distance = view.classList.contains("sheet") ? 28 : 9;
+    const animation = view.animate([{opacity:1}, {opacity:0, transform:"translateY("+distance+"px)"}],
+      {duration:180, easing:"ease-in", fill:"forwards"});
+    try { await animation.finished; } catch { return; }
+  }
+  if (view.isConnected) complete(focusWasInside && document.activeElement === document.body);
+}
 
 const files = ["Field notes.pdf", "Trail map.pdf"];
 const counters = $$("#retry-demo .file b");
@@ -238,8 +317,16 @@ function showRetry() {
     wait.textContent = fileIndex === 0 ? "2 · Trail map, then history" : "1 · Activity history";
     output.innerHTML = '<div class="toast"><span>' + file + ' failed</span><button>Retry</button><button aria-label="Dismiss ' + file + '">' + icon("x") + '</button></div>';
     const [retry, dismiss] = $$("button", output);
-    retry.onclick = () => { retried.push(file); fileIndex++; showRetry(); };
-    dismiss.onclick = () => { fileIndex++; showRetry(); };
+    function finish(shouldRetry) {
+      leaveSlot($(".toast", output), restore => {
+        if (shouldRetry) retried.push(file);
+        fileIndex++;
+        showRetry();
+        if (restore) $("button", output).focus({preventScroll:true});
+      });
+    }
+    retry.onclick = () => finish(true);
+    dismiss.onclick = () => finish(false);
   } else {
     wait.textContent = "0";
     prompt.textContent = retried.length === 0 ? "Both toasts were dismissed. Neither row retried." :
@@ -249,8 +336,10 @@ function showRetry() {
       files.map(file => "<span>" + file + " failed</span>").join("") +
       retried.map(file => "<span>Retried " + file + "</span>").join("") + '<button>Close</button></div>';
     $("button", output).onclick = () => {
-      output.innerHTML = '<p class="empty">Queue clear</p>';
-      replayRetry.focus({preventScroll:true});
+      leaveSlot($(".history", output), restore => {
+        output.innerHTML = '<p class="empty">Queue clear</p>';
+        if (restore) replayRetry.focus({preventScroll:true});
+      });
     };
   }
   if (restoreFocus) $("button", output).focus({preventScroll:true});
@@ -259,11 +348,81 @@ const replayRetry = $('[data-reset="retry"]');
 replayRetry.onclick = () => { fileIndex = 0; retried = []; showRetry(); };
 replayRetry.click();
 
+// Two requests for a single location. The browser simulates the native queue clock.
+const tipDemo = $("#tip-demo");
+const tipStart = $("#tip-start");
+const tipDone = $("#tip-done");
+const tipHint = $("#tip-message").textContent;
+let tipTimer, tipFrame, tipTurn = 0;
+
+function changeTip(phase, title, copy, waiting, outcome) {
+  clearTimeout(tipTimer);
+  cancelAnimationFrame(tipFrame);
+  const restore = document.activeElement === tipDone;
+  tipDemo.dataset.phase = phase;
+  $("#tip-name").textContent = title;
+  $("#tip-message").textContent = copy;
+  $("#tip-wait").textContent = String(waiting);
+  $("#tip-outcome").textContent = outcome;
+  tipDone.hidden = phase !== "visible";
+  tipStart.disabled = phase === "visible" || phase === "gap";
+  tipStart.textContent = phase === "finished" ? "Queue two more tips" : "Queue two tips";
+  $("#tip-clock").textContent = "";
+  $(".tip-meter i").style.transform = "scaleX(0)";
+  $("#tip-status").textContent = title + ". " + copy + " Waiting " + waiting + ". Last tip, " + outcome + ".";
+  if (restore && $("#tips").classList.contains("active")) {
+    (tipStart.disabled ? $("#tip-reset") : tipStart).focus({preventScroll:true});
+  }
+}
+
+function countDown(seconds, next) {
+  const end = performance.now() + seconds * 1000;
+  const bar = $(".tip-meter i");
+  const clock = $("#tip-clock");
+  function tick(now) {
+    const remaining = Math.max(0, end - now) / 1000;
+    bar.style.transform = "scaleX(" + Math.min(1, remaining / seconds) + ")";
+    clock.textContent = Math.ceil(remaining) + " s";
+    if (remaining > 0) tipFrame = requestAnimationFrame(tick);
+  }
+  tick(performance.now());
+  tipTimer = setTimeout(next, seconds * 1000);
+}
+
+function resetTips() {
+  ++tipTurn;
+  changeTip("idle", "Download hint", tipHint, 0, "None yet");
+}
+function showTip(position, previous) {
+  const turn = ++tipTurn;
+  const waiting = 2 - position;
+  changeTip("visible", "Tip " + position + " of 2", "Try Fail download, then tap Retry on the toast.", waiting, previous);
+  const finish = outcome => {
+    if (turn !== tipTurn || tipDemo.dataset.phase !== "visible") return;
+    if (waiting) {
+      changeTip("gap", "Download hint", tipHint, 1, outcome);
+      countDown(1, () => { if (turn === tipTurn) showTip(2, outcome); });
+    } else {
+      changeTip("finished", "Download hint", tipHint, 0, outcome);
+    }
+  };
+  tipDone.onclick = () => finish("Done tapped");
+  countDown(5, () => finish("Timed out"));
+}
+tipStart.onclick = () => {
+  const focus = tipStart === document.activeElement;
+  showTip(1, "None yet");
+  if (focus) tipDone.focus({preventScroll:true});
+};
+$("#tip-reset").onclick = resetTips;
+resetTips();
+
 const examples = {
   together: ["Each toast has its own position. Dismiss one and the other two stay visible.", ["Top", "Center", "Bottom"]],
   bottom: ["All three need the bottom position. Dismiss the current toast to grant the next one a turn.", ["Bottom", "Bottom", "Bottom"]],
   toast: ["The sheet waits for the toast to leave. Dismiss the toast to release the sheet.", ["Bottom", "Sheet"]],
-  overlay: ["The overlay and sheet share one modal slot. Close history to let the sheet appear.", ["History", "Sheet"]]
+  overlay: ["The overlay and sheet share one modal slot. Close history to let the sheet appear.", ["History", "Sheet"]],
+  priority: ["Tap Got it to restore the offline banner. Reconnect first to clear it instead.", ["Update", "Offline"]]
 };
 const modes = $$(".scenarios button");
 const labOutput = $("#lab-output");
@@ -273,6 +432,25 @@ function showLab() {
   const waiting = pending.slice(visible.length);
   $("#lab-wait").textContent = String(waiting.length) + (waiting.length ? " · " + waiting.map(item => item.name).join(", ") : "");
   labOutput.replaceChildren();
+  labOutput.classList.toggle("header-mode", scenario === "priority");
+  if (scenario === "priority") {
+    const update = pending.some(item => item.slot === "Update");
+    const offline = pending.some(item => item.slot === "Offline");
+    $("#lab-wait").textContent = update && offline ? "1 · Offline banner" : "0";
+    labOutput.innerHTML = '<div class="library-header"><strong>Library header</strong>' +
+      (update ? '<div class="banner urgent"><span>Update available</span><button data-clear="Update">Got it</button></div>' :
+       offline ? '<div class="banner">Working offline</div>' : '<p class="empty">No banner</p>') +
+      (offline ? '<button data-clear="Offline">Reconnect</button>' : '<p>Connected</p>') + '</div>';
+    $$("[data-clear]", labOutput).forEach(button => {
+      button.onclick = () => {
+        const focus = button === document.activeElement;
+        pending = pending.filter(item => item.slot !== button.dataset.clear);
+        showLab();
+        if (focus) ($("button", labOutput) || $('[data-reset="lab"]')).focus({preventScroll:true});
+      };
+    });
+    return;
+  }
   if (!visible.length) {
     labOutput.innerHTML = '<p class="empty">Queue clear</p>';
     return;
@@ -288,8 +466,7 @@ function showLab() {
       view.style.gridRow = {Top:1, Center:2, Bottom:3}[item.slot];
       view.innerHTML = icon("tick") + "<span>" + item.name + '</span><button aria-label="Dismiss ' + item.name + '">' + icon("x") + "</button>";
     }
-    $("button", view).onclick = () => {
-      const restoreFocus = view.contains(document.activeElement);
+    $("button", view).onclick = () => leaveSlot(view, restoreFocus => {
       pending = pending.filter(request => request !== item);
       if (scenario === "together") {
         view.remove();
@@ -299,7 +476,7 @@ function showLab() {
         const next = $("button", labOutput) || $('[data-reset="lab"]');
         next.focus({preventScroll:true});
       }
-    };
+    });
     labOutput.append(view);
   }
 }

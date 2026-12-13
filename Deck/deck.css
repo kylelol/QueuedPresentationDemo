@@ -141,6 +141,45 @@ pre{font-size:clamp(.875rem,min(1.18vw,2.22vh),1.42rem);line-height:1.57;padding
 .modal-demo.sheet:before{content:"";width:2.6em;height:4px;border-radius:4px;background:#bac1d3;margin-bottom:.7em}
 .modal-demo.sheet button{color:var(--blue)}
 .empty{grid-row:1/4;text-align:center;color:var(--muted)}
+/* Notice center keeps the section in place while its inline content changes. */
+.explain code{font-size:.92em;color:var(--ink)}
+#tips .eyebrow{color:var(--ink)}
+.tip-demo{box-shadow:0 6px var(--ink),12px 16px 0 var(--mint)}
+.tip-location{padding:1em 1.1em .85em;margin:1em 0 .9em;border-radius:14px;background:#f2f4fc}
+.tip-head,.tip-content,.tip-results,.tip-results>div,.library-header .banner{display:flex;align-items:center;justify-content:space-between;gap:.9em}
+.tip-head strong{font-size:1.05em;letter-spacing:-.025em}
+#tip-clock{font-variant-numeric:tabular-nums;font-weight:700;font-size:.96em}
+.tip-content{font-size:max(1rem,.9em);line-height:1.43;color:#39445d;min-height:3.6em;margin:.34em 0 .6em}
+.tip-meter{height:5px;border-radius:8px;background:#d9dfef;overflow:hidden}
+.tip-meter i{display:block;height:100%;background:var(--blue);transform-origin:left}
+.tip-demo[data-phase="visible"] .tip-location{background:#dbf8ed}
+.tip-demo[data-phase="visible"] .tip-meter{background:#bde9da}
+.tip-demo[data-phase="visible"] .tip-meter i{background:#128363}
+.tip-demo[data-phase="gap"] .tip-meter i{background:#6950e2}
+#tip-done,.library-header button{border-radius:.65em;padding:.63em .87em;min-height:42px;background:var(--ink);color:white}
+#tip-done:hover,.library-header .banner button:hover{background:#364462}
+.tip-results{gap:1em;margin-bottom:1.3em;font-size:max(.94rem,.86em)}
+.tip-results>div{gap:.55em;color:var(--muted);align-items:baseline}
+#tip-start{width:100%;font-size:max(1rem,.94em);min-height:44px;padding:.77em .7em;color:white;background:var(--blue);border-radius:.68em}
+#tip-start:hover:enabled{background:#213cd6}
+#tip-start:disabled{color:#535e77;background:#eff2fa}
+.scenarios [data-mode="priority"]{grid-column:1/-1}
+#lab-output.header-mode{background:#f4f6fc}
+.library-header{grid-row:1/4;display:grid;grid-template-rows:auto 1fr auto;gap:.9em}
+.library-header strong{font-size:1.12em;letter-spacing:-.04em}
+.library-header .banner,.library-header .empty{padding:.75em 1em;min-height:4.2em;background:#ddd6ff;font-weight:600;letter-spacing:-.023em;border-radius:12px}
+.library-header .empty{display:grid;grid-row:auto;place-items:center;background:white;font-weight:500}
+.library-header .banner.urgent{background:#cff5e7}
+.library-header>button,.library-header>p{justify-self:start;background:transparent;padding:.2em 0;min-height:2em;color:var(--blue)}
+.library-header>button:hover{text-decoration:underline}
+.library-header>p{color:var(--muted)}
+.tip-print{display:none}
+:is(#slot,#notice-center) .code-tabs{justify-content:space-between;gap:.5em}
+@media screen and (min-width:861px){
+  #playground h2{font-size:calc(var(--heading)*.86)}
+  #playground .scenarios{margin-top:calc(var(--gap)*.85)}
+  #playground .instruction{margin-top:calc(var(--gap)*.8)}
+}
 .timeline{margin-left:2.2em;display:grid;gap:var(--gap);position:relative}
 .timeline:before{content:"";position:absolute;left:0;inset-block:1.8em;border-left:2px dashed #9faac7}
 .timeline>div{padding-left:2.3em;position:relative;font-size:var(--body)}
@@ -287,6 +326,14 @@ dialog::backdrop{background:#0f183569;backdrop-filter:blur(6px)}
   .scenarios{gap:.5rem}.scenarios button{font-size:.93rem}
   #playground .instruction{min-height:auto}#lab-output{height:12.15rem;padding-inline:.55rem}
   .snippet{box-shadow:5px 6px 0 var(--accent)}
+  .tip-location{padding:.85em}
+  .tip-content{gap:.65em;font-size:.95rem}
+  .tip-results{gap:.6em;font-size:.9rem}
+  .tip-results>div{flex-direction:column;gap:.12em}
+  .library-header .banner{padding:.65em;gap:.55em}
+  .library-header .banner button{white-space:nowrap}
+  #tip-done{padding:.62em}
+  .code-foot{overflow-wrap:anywhere}
   .code-tabs button{font-size:.98rem;padding:.75em .1em}
   pre{font-size:.875rem;padding:.85em .9em;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.44;min-height:auto}
   .code-foot{padding:.9em}
@@ -301,6 +348,20 @@ dialog::backdrop{background:#0f183569;backdrop-filter:blur(6px)}
   dialog{padding:1.2rem}.help span{display:none}
   #index-list button{font-size:.96rem;gap:.75rem;padding:.65em .4em}
 }
+@media screen and (max-width:450px){
+  #tips .file{display:none}
+  #tips .tip-location{margin-block:.75em}
+  #tips .tip-results{margin-bottom:.9em}
+  #tips .layout,#playground .layout{gap:1.05rem}
+  #tips,#playground{padding-block:1rem}
+  #playground .eyebrow{margin-bottom:.6rem}
+  #playground h2{font-size:2.13rem}
+  #playground .instruction,#playground .scenarios{margin-top:.85rem}
+  #playground .scenarios button{min-height:42px}
+  #lab-output{height:11.25rem}
+  #lab-demo .waiting{padding-top:.8em}
+  .library-header{gap:.6em}
+}
 @media screen and (max-width:365px){#progress{display:none}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 @page{size:1440px 900px;margin:0}
@@ -314,7 +375,13 @@ dialog::backdrop{background:#0f183569;backdrop-filter:blur(6px)}
   #retry-instruction{display:none}
   #retry .lead:after{content:" Dismiss the first toast and tap Retry on the second. Only Trail map retries, then history opens."}
   #scenario-copy{display:none}
-  #playground .scenarios:after{content:"Three positions can display three toasts at once. Requests in one position take turns. A sheet waits for an earlier toast or overlay to finish.";grid-column:1/-1;margin-top:1em;font-size:var(--body);line-height:1.4}
+  #playground .scenarios:after{content:"Three positions can display three toasts at once. Requests in one position take turns. A sheet waits for a toast or overlay to exit. An urgent update can temporarily replace a banner.";grid-column:1/-1;margin-top:1em;font-size:var(--body);line-height:1.4}
+  #tips .instruction,#tip-demo .tip-location,#tip-demo .tip-results,#tip-start{display:none}
+  #tips .lead:after{content:" Tapping Done ends the first tip early. After a one-second pause, the next tip appears and times out."}
+  .tip-print{display:grid;background:#dbf8ed;border-radius:14px;margin-top:1.1em;padding:.35em 1.2em}
+  .tip-print>div{display:flex;align-items:center;justify-content:space-between;gap:1em;padding:.9em 0}
+  .tip-print>div+div{border-top:1px solid #a6daca}
+  #playground h2{font-size:64px}
   .slide:after{content:attr(aria-label);position:absolute;left:7.3vw;bottom:5vh;font-size:16px;color:var(--muted)}
   .slide:before{content:"Queue Lab     /     SwiftUI + TCA";position:absolute;left:7.3vw;top:5vh;font-size:18px;font-weight:700}
 }
