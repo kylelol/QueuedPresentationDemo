@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#fafbff">
+  <meta name="description" content="An interactive walkthrough of two ways to coordinate SwiftUI presentations in The Composable Architecture.">
+  <title>Queued presentations · Queue Lab</title>
+  <link rel="icon" href="stack.svg">
+  <link rel="stylesheet" href="deck.css">
+  <script src="deck.js" defer></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="logo" viewBox="0 0 40 40" stroke="#141b33" stroke-width="1.9" stroke-linejoin="round">
+      <path d="m2 26 18-9 18 9v3l-18 9-18-9Z" fill="#b7a2ff"/><path d="m2 26 18 9 18-9"/>
+      <path d="m2 18 18-9 18 9v3l-18 9-18-9Z" fill="#78e7bd"/><path d="m2 18 18 9 18-9"/>
+      <path d="M2 10 20 1l18 9v3l-18 9-18-9Z" fill="#526dff"/><path d="m2 10 18 9 18-9"/>
+    </symbol>
+    <symbol id="grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+    <symbol id="expand" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5"/></symbol>
+    <symbol id="shrink" viewBox="0 0 24 24"><path d="M4 9h5V4m6 0v5h5M9 20v-5H4m16 0h-5v5"/></symbol>
+    <symbol id="notes" viewBox="0 0 24 24"><path d="M19 15v-10q0-2-2-2H6q-2 0-2 2v14q0 2 2 2h7Zm0 0h-6v6M8 8h7m-7 4h5"/></symbol>
+    <symbol id="next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+    <symbol id="back" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+    <symbol id="x" viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19"/></symbol>
+    <symbol id="again" viewBox="0 0 24 24"><path d="M4 4v6h6M4 10a8 8 0 1 1 1 7"/></symbol>
+    <symbol id="file" viewBox="0 0 24 24"><path d="M6 2h8l5 5v13q0 2-2 2H6q-2 0-2-2V4q0-2 2-2ZM14 2v6h5M8 12h7M8 16h5"/></symbol>
+    <symbol id="tick" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></symbol>
+    <symbol id="layers" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5ZM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
+    <symbol id="radio" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.2"/><path d="M7.6 7.6a6.2 6.2 0 0 0 0 8.8m8.8-8.8a6.2 6.2 0 0 1 0 8.8M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/></symbol>
+    <symbol id="view" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M7 6.5h.1"/></symbol>
+    <symbol id="queue" viewBox="0 0 24 24"><path d="M9 6h12M9 12h9M9 18h6"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></symbol>
+    <symbol id="print" viewBox="0 0 24 24"><path d="M6 9V3h12v6M6 17H3V9h18v8h-3M6 14h12v7H6zM17 12h1"/></symbol>
+  </svg>
+  <header class="top">
+    <a class="brand" href="#intro" aria-label="Queue Lab, first slide"><svg aria-hidden="true"><use href="#logo"/></svg>Queue Lab</a>
+    <span class="brand-tag">SwiftUI + TCA</span>
+    <div class="tools">
+      <button id="overview" aria-label="Slide overview" title="Slide overview (O)" aria-haspopup="dialog"><svg><use href="#grid"/></svg><span>Overview</span></button>
+      <button id="fullscreen" aria-label="Enter fullscreen" title="Enter fullscreen (F)"><svg><use href="#expand"/></svg></button>
+    </div>
+  </header>
+  <main id="stage" aria-label="Queued presentations" aria-roledescription="slide deck">
+    <section id="intro" data-name="Queued presentations" class="slide cover">
+      <div class="layout">
+        <div class="intro-copy">
+          <p class="eyebrow">iOS architecture</p>
+          <h1>Queued<br>presentations<span>.</span></h1>
+          <p class="lead">Two ways to coordinate toasts, sheets, and inline messages in The Composable Architecture.</p>
+          <div class="legend">
+            <a href="#feature-owned"><i class="shape owned"></i>Feature-owned</a>
+            <a href="#notice-center"><i class="shape notice"></i>Notice center</a>
+          </div>
+        </div>
+        <div class="art"><img src="stack.svg" alt="Three floating interface layers represent a toast, inline message and sheet."></div>
+      </div>
+      <aside>Open with a question. If two features want the same space, whose job is it to wait? Both SwiftUI prototypes give that decision to one queue per screen. The design choice is where the UI definition and the response handling belong.
+
+Use the same download library in both tabs for a fair comparison. The illustrations here are interactive browser simulations. The native behaviors live in the standalone iOS demo.</aside>
+    </section>
+
+    <section id="retry" data-name="Two failures, one Retry" class="slide">
+      <div class="layout split">
+        <div>
+          <p class="eyebrow">The problem</p>
+          <h2>Two failures.<br>One Retry<span>.</span></h2>
+          <p class="lead">Two downloads fail. The user asks for history. Both errors need the same bottom toast position.</p>
+          <p class="instruction" id="retry-instruction" aria-live="polite">Dismiss the first toast. Then retry Trail map.</p>
+        </div>
+        <div class="demo-area">
+          <div class="sample" id="retry-demo" aria-label="Download retry simulation">
+            <div class="sample-title"><strong>Downloads</strong><button data-reset="retry" class="reset"><svg><use href="#again"/></svg>Replay</button></div>
+            <div class="file"><svg><use href="#file"/></svg>Field notes.pdf<span>Retries <b>0</b></span></div>
+            <div class="file"><svg><use href="#file"/></svg>Trail map.pdf<span>Retries <b id="retry-count">0</b></span></div>
+            <div class="output" id="retry-output"></div>
+            <div class="waiting"><svg><use href="#queue"/></svg><b>Waiting</b><span id="retry-wait"></span></div>
+          </div>
+          <p class="caption">Interactive example · Manual timing</p>
+        </div>
+      </div>
+      <aside>Both tabs let the user fail Field notes.pdf, fail Trail map.pdf, then request history. The first toast occupies the bottom position. The second toast and the history overlay wait. The queue assigns each request a distinct identity, even if the same file fails twice.
+
+Dismiss Field notes and retry Trail map. Only Trail map increments its counter. The history overlay then reads the latest activity. These slides hold each step until you click. Native toasts also time out four seconds after appearing.</aside>
+    </section>
+
+    <section id="queue" class="slide" data-name="The screen decides when">
+      <div class="layout stack-layout">
+        <div><p class="eyebrow">Shared design</p>
+          <h2>The screen decides when<span>.</span></h2>
+          <p class="lead">Both approaches use the same TCA queue reducer. A request can wait until its view is mounted and its spot is free.</p>
+        </div>
+        <ol class="path">
+          <li><div class="path-icon lavender"><svg><use href="#file"/></svg></div>
+            <h3>The feature asks</h3><p>A tap or a background effect asks to show a specific message or destination.</p></li>
+          <li><div class="path-icon blue"><svg><use href="#queue"/></svg></div>
+            <h3>The queue decides</h3><p>High priority goes first. Ready requests of equal priority keep their order within a slot.</p></li>
+          <li><div class="path-icon mint"><svg><use href="#view"/></svg></div>
+            <h3>SwiftUI renders</h3><p>The host tracks mounted views. A granted view appears and its result goes back to the requester.</p></li>
+        </ol>
+      </div>
+      <aside>Both demos compose the same TCA queue reducer into each screen. The queue tracks pending requests separately from active grants. A grant means permission to show. SwiftUI reports actual appearance separately.
+
+For example, a high-priority update takes the header slot ahead of an offline banner. The banner can resume if the device is still offline.
+
+The host gathers declarations from mounted views. A missing view can be skipped and reconsidered in priority order if it mounts before expiry. Most requests expire after 60 seconds pending. A persistent condition like being offline stays eligible until cleared. Inline content renders where the child placed it.</aside>
+    </section>
+
+    <section id="feature-owned" data-name="Feature-owned" class="slide architecture feature">
+      <div class="layout split">
+        <div>
+          <p class="eyebrow"><i class="shape owned"></i>Approach A</p>
+          <h2>Feature-owned<span>.</span></h2>
+          <p class="lead">The row defines the toast and handles Retry as a typed action.</p>
+          <ul class="explain">
+            <li><strong>Request locally.</strong> The wrapper holds waiting entries. The optional value appears on grant.</li>
+            <li><strong>Render locally.</strong> The row supplies the view. Retry identifies which request to remove.</li>
+          </ul>
+        </div>
+        <div class="snippet" data-code="owned">
+          <div class="code-tabs" role="group" aria-label="Feature-owned code"><button data-tab="row" aria-pressed="true">Row</button><button data-tab="view" aria-pressed="false">View</button><button data-tab="parent" aria-pressed="false">Parent</button></div>
+          <pre aria-label="Feature-owned Swift excerpts"><code></code></pre>
+          <p class="code-foot"></p>
+        </div>
+      </div>
+      <aside>Each participating child declares its presentation state, a QueuedPresentationAction and a mapping from the child’s value to a shared intent. The wrapper can retain several occurrences of the same property. A pending request alone leaves the visible optional empty.
+
+Use the View and Parent tabs. Each parent registers its immediate children with .scope or .forEach. These declarations also compose the reducers. The screen installs .presentationQueue and a SwiftUI host. This extra wiring pays off when the feature needs its own destination, lifecycle or child effects.</aside>
+    </section>
+
+    <section id="notice-center" data-name="Notice center" class="slide architecture center">
+      <div class="layout split">
+        <div>
+          <p class="eyebrow"><i class="shape notice"></i>Approach B</p>
+          <h2>Notice center<span>.</span></h2>
+          <p class="lead">The row asks for a standard toast. The screen supplies the view.</p>
+          <ul class="explain">
+            <li><strong>Send an intent.</strong> Post or await a result through a dependency for this workspace visit.</li>
+            <li><strong>Respond locally.</strong> Retry resumes one request. The row handles the action without tracking a toast ID.</li>
+          </ul>
+        </div>
+        <div class="snippet" data-code="notices">
+          <div class="code-tabs" role="group" aria-label="Notice center code"><button data-tab="row" aria-pressed="true">Row</button><button data-tab="view" aria-pressed="false">View</button><button data-tab="parent" aria-pressed="false">Parent</button></div>
+          <pre aria-label="Notice center Swift excerpts"><code></code></pre>
+          <p class="code-foot"></p>
+        </div>
+      </div>
+      <aside>The notices dependency is a channel into the screen. The screen still owns and composes the TCA queue. The visit client submits commands through an inbox and associates an awaiting request with its response. Dismissal, expiration and leaving also end a waiting call.
+
+NoticeSlots registers a standard toast, history overlay and sheet once per screen. Existing components are cheap to request from another row. A new component or button outcome needs a corresponding change to the shared contract and screen renderer.</aside>
+    </section>
+
+    <section id="inline" class="slide" data-name="Inline content four levels down">
+      <div class="layout stack-layout">
+        <div><p class="eyebrow">Nested features</p>
+          <h2>Four levels down<span>.</span></h2>
+          <p class="lead">“Check file” shows a message inside the row. Each file has its own slot, so two rows can show a result at the same time.</p>
+        </div>
+        <ol class="tree" aria-label="Reducer hierarchy"><li>Screen</li><li>Workspace</li><li>Library</li><li>Downloads</li><li>Row</li></ol>
+        <div class="twins">
+          <div><h3><i class="shape owned"></i>Feature-owned</h3>
+            <p>The row appends a check result to its local wrapper. Its inline modifier renders the granted value and dismisses that occurrence.</p></div>
+          <div><h3><i class="shape notice"></i>Notice center</h3>
+            <p>The row posts the result and reads just its slot through <code>@SharedReader</code>. The screen writes the grants. The row still controls layout.</p></div>
+        </div>
+      </div>
+      <aside>Intermediate views never need to forward a queue store. In Feature-owned, the row uses its own scoped store. In Notice center, the screen creates the shared grants dictionary and injects its reader before constructing child state. Each row binds once using the file as the slot key. The dependency used for sending commands is injected for the current visit.
+
+Try Check file twice on Field notes and once on Trail map. Both rows show Check 1. Only Field notes has a second check waiting. Done advances that row alone. Keep the inline modifier mounted even when its value is nil.</aside>
+    </section>
+
+    <section id="playground" class="slide" data-name="Try the queue rules">
+      <div class="layout split">
+        <div>
+          <p class="eyebrow">Queue playground</p>
+          <h2>What can show together<span>?</span></h2>
+          <div class="scenarios" role="group" aria-label="Queue scenario">
+            <button data-mode="together" aria-pressed="true">Three positions</button>
+            <button data-mode="bottom" aria-pressed="false">One position</button>
+            <button data-mode="toast" aria-pressed="false">Toast then sheet</button>
+            <button data-mode="overlay" aria-pressed="false">Overlay then sheet</button>
+          </div>
+          <p id="scenario-copy" class="instruction"></p>
+        </div>
+        <div class="demo-area">
+          <div class="sample" id="lab-demo">
+            <div class="sample-title"><strong>Library</strong><button class="reset" data-reset="lab"><svg><use href="#again"/></svg>Replay</button></div>
+            <div id="lab-output" class="output"></div>
+            <div class="waiting"><svg><use href="#queue"/></svg><b>Waiting</b><span id="lab-wait" aria-live="polite"></span></div>
+          </div>
+          <p class="caption">Interactive example · Dismiss to advance</p>
+        </div>
+      </div>
+      <aside>These examples use the same rules in both native tabs. Dismiss any one of three simultaneous toasts. The other two keep their own positions. Now try one position. All three compete for the bottom, so they take turns.
+
+A normal sheet waits for occupied toast positions and the current modal to clear. The overlay and sheet share that modal slot. The app releases a native sheet on actual dismissal. Queue lab also demonstrates an explicit interruption policy for an urgent sheet. Higher priority alone does not cancel visible toasts.</aside>
+    </section>
+
+    <section id="isolation" class="slide" data-name="Workspace isolation">
+      <div class="layout split">
+        <div>
+          <p class="eyebrow">Screen lifetime</p>
+          <h2>One queue per workspace<span>.</span></h2>
+          <p class="lead">Leave Personal and its waiting requests clear. A delayed failure from that visit can’t appear in Shared or on your return.</p>
+          <p class="instruction">Retry counts and activity history stay with their workspace.</p>
+        </div>
+        <div class="timeline">
+          <div><span>Personal</span><h3>Schedule a failure</h3><p>The row starts a three-second delay.</p></div>
+          <div><span>Switch to Shared</span><h3>End the old visit</h3><p>Feature-owned cancels the delay. Notice center closes the old inbox.</p></div>
+          <div><span>Back to Personal</span><h3>Start empty</h3><p>The previous request can no longer reach this screen.</p></div>
+        </div>
+      </div>
+      <aside>In the iOS demo, tap Fail in 3s, switch workspaces and return before three seconds have passed. That old effect must never surface a toast. In Feature-owned, Downloads explicitly cancels the row delays. In Notice center, effects capture their original visit client, which can no longer submit after the inbox closes.
+
+This isolation is a deliberate product policy. A product that must preserve notices across screens would need a different lifetime. The demo allows an already mounted native modal to complete dismissal before finishing the switch.</aside>
+    </section>
+
+    <section id="tradeoffs" class="slide" data-name="Tradeoffs side by side">
+      <div class="layout stack-layout comparison">
+        <div><p class="eyebrow">Tradeoffs</p><h2>Where does the work live<span>?</span></h2></div>
+        <table>
+          <thead><tr><th scope="col">Decision</th><th scope="col"><i class="shape owned"></i>Feature-owned</th><th scope="col"><i class="shape notice"></i>Notice center</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Another caller</th><td>Add state, actions, a route and a modifier to the child.</td><td>Post or await an existing notice from the new caller.</td></tr>
+            <tr><th scope="row">Parent setup</th><td>Register participating children at each level. Install one host per screen.</td><td>Use standard scopes. Set up readers, a client and shared views on the screen.</td></tr>
+            <tr><th scope="row">Custom UI</th><td>The child can supply a custom view or a sheet with its own reducer.</td><td>A new component needs a shared intent and a screen renderer.</td></tr>
+            <tr><th scope="row">Responses</th><td>Typed actions expose queue phases and the exact occurrence.</td><td>The caller awaits an outcome. The client tracks matching and cancellation.</td></tr>
+            <tr><th scope="row">Testing</th><td>Assert child state and lifecycle actions, then verify the composed queue.</td><td>Stub the client for row tests. Exercise the real inbox in a screen test.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <aside>The shortest row snippet does not measure total complexity. Feature-owned puts more declarations around each child and keeps custom behavior discoverable there. Notice center moves that work into a reusable set of components, their response vocabulary and a client whose lifetime must be managed.
+
+Both queues are reducers and can be exercised from the screen. A stubbed dependency only proves what the caller requested. The native comparison tests mount SwiftUI hosts to cover what appears and which button actually fires.</aside>
+    </section>
+
+    <section id="pilot" class="slide" data-name="Recommended pilot">
+      <div class="layout split closing">
+        <div>
+          <p class="eyebrow">Recommendation</p>
+          <h2>Pilot Notice center for shared UI<span>.</span></h2>
+          <p class="lead">Start with one screen that reuses the same toast, inline message, and history overlay across features.</p>
+          <p class="instruction">Keep Feature-owned for a custom flow like an editor sheet with its own state and effects.</p>
+        </div>
+        <div class="checklist">
+          <h3>What the pilot should prove</h3>
+          <ul>
+            <li><svg><use href="#tick"/></svg>Another row can request a standard toast without adding parent routes.</li>
+            <li><svg><use href="#tick"/></svg>Retry reaches exactly one file, even when two failures arrive together.</li>
+            <li><svg><use href="#tick"/></svg>Leaving clears queued work and prevents late messages on return.</li>
+          </ul>
+          <button class="revisit" data-go="tradeoffs">Review tradeoffs</button>
+        </div>
+      </div>
+      <aside>This is a recommendation for the standardized components in the proposed product. The two tabs are separate prototypes. A single screen combining both APIs would need explicit integration so only one queue controls admission.
+
+The decision after the pilot is whether the shared vocabulary stays small as real interactions arrive. If the next component needs custom state, long-running work or detailed lifecycle events, compare the feature-owned version before expanding the shared contract.</aside>
+    </section>
+  </main>
+  <footer>
+    <div class="pager"><div class="count"><span id="current">01</span><span class="slash">/</span><span id="total">10</span></div><div id="progress" aria-label="Go to slide"></div></div>
+    <div class="tools">
+      <button id="speaker" title="Speaker notes (N)" aria-label="Speaker notes" aria-haspopup="dialog"><svg><use href="#notes"/></svg><span>Notes</span></button>
+      <button id="previous" class="circle" title="Previous slide" aria-label="Previous slide" disabled><svg><use href="#back"/></svg></button>
+      <button id="forward" class="circle" title="Next slide" aria-label="Next slide"><svg><use href="#next"/></svg></button>
+    </div>
+  </footer>
+  <div class="sr-only" role="status" id="announce"></div>
+  <dialog id="contents" aria-labelledby="index-title">
+    <div class="dialog-heading"><h3 id="index-title">Slide overview</h3><button data-close aria-label="Close overview"><svg><use href="#x"/></svg></button></div>
+    <nav id="index-list" aria-label="Slides"></nav>
+    <div class="help"><span>← → Navigate · N Notes · F Fullscreen</span><button id="print"><svg><use href="#print"/></svg>Print deck</button></div>
+  </dialog>
+  <dialog id="script" aria-labelledby="notes-title">
+    <div class="dialog-heading"><span class="eyebrow">Speaker notes</span><button data-close aria-label="Close notes"><svg><use href="#x"/></svg></button></div>
+    <h3 id="notes-title"></h3><div id="notes-body"></div>
+  </dialog>
+</body>
+</html>

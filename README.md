@@ -10,6 +10,8 @@ For an agent-led integration, start with the [handoff and acceptance checks](HAN
 
 **Compare the same download library in the first two tabs.** In **Feature-owned**, the download row owns queued state, a toast modifier and its Retry action. In **Notice center**, it requests the same toast through a dependency, awaits Retry and reads inline grants through `@SharedReader`. **Queue lab** keeps the advanced room, sheet, editor and alert examples. [Compare the Swift APIs](COMPARISON.md) · [Run matching scenarios](DEMO.md#compare-the-two-apis) · [Explore Queue lab](DEMO.md#queue-lab)
 
+**Present the comparison.** Open [Deck/index.html](Deck/index.html) in a browser for ten slides with Swift excerpts and interactive examples. Use the arrow keys to navigate, **N** for notes, **O** for the overview and **F** for fullscreen. The browser examples wait for you to dismiss each toast. The native demo also advances on timeout.
+
 In either library, scroll to **Queue examples** to compare three simultaneous toasts with three bottom toasts in order. Then try a toast or overlay followed by a native sheet. [Compare how each API requests and closes the sheet](COMPARISON.md#compare-a-toast-or-overlay-followed-by-a-sheet).
 
 ## Add a toast to a feature
