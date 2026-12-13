@@ -1,13 +1,32 @@
 import ComposableArchitecture
 import Foundation
 
+protocol NoticeSlotAction {
+	static func notice(_ event: NoticeQueue.SlotEvent) -> Self
+}
+
 // Four ordinary child scopes: screen → workspace → library → downloads → row.
 @Reducer
 struct NoticeWorkspaceFeature {
-	@ObservableState struct State: Equatable { var library = NoticeLibraryFeature.State() }
-	enum Action { case library(NoticeLibraryFeature.Action) }
+	@ObservableState struct State: Equatable {
+		var library = NoticeLibraryFeature.State()
+		@ObservationStateIgnored @NoticeSlot(.toast(.top)) var top: WorkspaceNotice?
+		@ObservationStateIgnored @NoticeSlot(.toast(.center)) var center: WorkspaceNotice?
+		@ObservationStateIgnored @NoticeSlot(.toast(.bottom)) var bottom: WorkspaceNotice?
+		@ObservationStateIgnored @NoticeSlot(.overlayAlert) var history: WorkspaceNotice?
+		@ObservationStateIgnored @NoticeSlot(.sheet) var sheet: WorkspaceNotice?
+	}
+	enum Action: NoticeSlotAction {
+		case library(NoticeLibraryFeature.Action)
+		case notice(NoticeQueue.SlotEvent)
+	}
+	@Dependency(\.notices) var notices
 	var body: some ReducerOf<Self> {
 		Scope(state: \.library, action: \.library) { NoticeLibraryFeature() }
+		Reduce { _, action in
+			if case let .notice(event) = action { notices.report(event) }
+			return .none
+		}
 	}
 }
 
@@ -16,14 +35,10 @@ struct NoticeLibraryFeature {
 	@ObservableState struct State: Equatable {
 		var downloads = NoticeDownloadsFeature.State()
 		var isOnline = true
-		@SharedReader var header: WorkspaceNotice?
-
-		init() {
-			@Dependency(\.notices) var notices
-			self._header = notices.message(WorkspaceNotice.header)
-		}
+		@ObservationStateIgnored @NoticeSlot(.inline(WorkspaceNotice.header)) var header: WorkspaceNotice?
 	}
-	enum Action {
+	enum Action: NoticeSlotAction {
+		case notice(NoticeQueue.SlotEvent)
 		case downloads(NoticeDownloadsFeature.Action)
 		case connectionToggled, urgentUpdate, showHistory
 		case example(LibraryExample)
@@ -36,7 +51,8 @@ struct NoticeLibraryFeature {
 			switch action {
 			case .connectionToggled:
 				state.isOnline.toggle()
-				if state.isOnline { notices.clearOffline() } else { notices.post(.offline) }
+				notices.connectionChanged(state.isOnline)
+			case let .notice(event): notices.report(event)
 			case .urgentUpdate: notices.post(.urgentUpdate)
 			case .showHistory: notices.post(.activityHistory)
 			case .example(.threeAtOnce):
@@ -62,10 +78,32 @@ struct NoticeDownloadsFeature {
 		var rows: IdentifiedArrayOf<NoticeDownloadRow.State> = [
 			.init(id: "Field notes.pdf"), .init(id: "Trail map.pdf")
 		]
+		@ObservationStateIgnored @NoticeSlot(.inline(WorkspaceNotice.tip)) var tip: WorkspaceNotice?
+		var lastTipOutcome: NoticeOutcome?
 	}
-	enum Action { case rows(IdentifiedActionOf<NoticeDownloadRow>) }
+	enum Action: NoticeSlotAction {
+		case rows(IdentifiedActionOf<NoticeDownloadRow>)
+		case queueTip, tipEnded(NoticeOutcome)
+		case notice(NoticeQueue.SlotEvent)
+	}
+	@Dependency(\.notices) var notices
+
 	var body: some ReducerOf<Self> {
-		EmptyReducer().forEach(\.rows, action: \.rows) { NoticeDownloadRow() }
+		Reduce { state, action in
+			switch action {
+			case .queueTip:
+				return .run { [notices] send in
+					let result = await notices.request(.downloadTip)
+					guard !Task.isCancelled, result != .ended(.offscreen) else { return }
+					await send(.tipEnded(result))
+				}
+			case let .tipEnded(result): state.lastTipOutcome = result
+			case let .notice(event): notices.report(event)
+			case .rows: break
+			}
+			return .none
+		}
+		.forEach(\.rows, action: \.rows) { NoticeDownloadRow() }
 	}
 }
 
@@ -75,21 +113,26 @@ struct NoticeDownloadRow {
 		let id: String
 		var retries = 0
 		var checks = 0
-		@SharedReader var message: WorkspaceNotice?
+		@ObservationStateIgnored @NoticeSlot var message: WorkspaceNotice?
 
 		init(id: String) {
-			@Dependency(\.notices) var notices
 			self.id = id
-			self._message = notices.message(WorkspaceNotice.row(id))
+			self._message = NoticeSlot(.inline(WorkspaceNotice.row(id)))
 		}
 	}
-	enum Action: Equatable { case checkFile, failed, delayedFailure, retryTapped }
+	enum Action: Equatable, NoticeSlotAction {
+		case checkFile, failed, delayedFailure, retryTapped
+		case notice(NoticeQueue.SlotEvent)
+	}
 	@Dependency(\.notices) var notices
 	@Dependency(\.continuousClock) var clock
 
 	var body: some ReducerOf<Self> {
 		Reduce { state, action in
 			switch action {
+			case let .notice(event):
+				notices.report(event)
+				return .none
 			case .checkFile:
 				state.checks += 1
 				notices.post(.fileChecked(file: state.id, number: state.checks))

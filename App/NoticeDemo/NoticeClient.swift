@@ -1,21 +1,47 @@
 import ComposableArchitecture
 import Foundation
 
+typealias NoticeQueue = PresentationQueueFeature<WorkspaceNotice>
+
 enum NoticeOutcome: Equatable, Sendable {
 	case retryTapped
 	case ended(QueuedPresentationLifecycle.EndReason)
+	case listenerCancelled
+}
+
+struct NoticeGrant: Equatable, Sendable {
+	let turn: NoticeQueue.Turn
+	let value: WorkspaceNotice
+}
+
+typealias NoticeGrants = [QueuedPresentationKind: NoticeGrant]
+
+@propertyWrapper
+struct NoticeSlot: Equatable, Sendable {
+	let kind: QueuedPresentationKind
+	private let reader: SharedReader<NoticeGrant?>
+
+	init(_ kind: QueuedPresentationKind) {
+		@Dependency(\.notices) var notices
+		self.kind = kind
+		self.reader = notices.reader(kind)
+	}
+
+	var wrappedValue: WorkspaceNotice? { grant?.value }
+	var projectedValue: Self { self }
+	var grant: NoticeGrant? { reader.wrappedValue }
 }
 
 struct NoticeClient: Sendable {
-	// A reader stays attached to this workspace, even as request clients change between visits.
-	var message: @Sendable (_ slot: String) -> SharedReader<WorkspaceNotice?> = { _ in .init(value: nil) }
+	var reader: @Sendable (QueuedPresentationKind) -> SharedReader<NoticeGrant?> = { _ in .init(value: nil) }
 	var submit: @Sendable (WorkspaceNotice, PresentationSource) -> Void
 	var awaitResponse: @Sendable (WorkspaceNotice, PresentationSource) async -> NoticeOutcome
-	var clearOffline: @Sendable () -> Void
+	var report: @Sendable (NoticeQueue.SlotEvent) -> Void
+	var connectionChanged: @Sendable (Bool) -> Void
 
-	func reading(_ grants: SharedReader<[String: PresentationQueueFeature<WorkspaceNotice>.InlineGrant]>) -> Self {
+	func reading(_ grants: SharedReader<NoticeGrants>) -> Self {
 		var client = self
-		client.message = { slot in grants.read { $0[slot]?.request.intent } }
+		client.reader = { kind in grants.read { $0[kind] } }
 		return client
 	}
 
@@ -29,8 +55,10 @@ struct NoticeClient: Sendable {
 }
 
 extension NoticeClient: DependencyKey {
-	// An unselected workspace discards presentation work.
-	static let liveValue = Self(submit: { _, _ in }, awaitResponse: { _, _ in .ended(.offscreen) }, clearOffline: {})
+	static let liveValue = Self(
+		submit: { _, _ in }, awaitResponse: { _, _ in .ended(.offscreen) },
+		report: { _ in }, connectionChanged: { _ in }
+	)
 }
 
 extension DependencyValues {

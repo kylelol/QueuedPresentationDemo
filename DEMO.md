@@ -36,27 +36,45 @@ Both sequences end with a native **Sequence complete** sheet. Tap **Done** or sw
 
 ## Inside Notice center
 
-### Follow an inline message from four levels down
+### Swap two child views
 
-The path is **Screen → Workspace → Library → Downloads → Row**. Each screen creates an independent queue. Its reducer owns a single `@Shared` dictionary of active inline grants. The screen makes a read-only projection available through `\.notices` while constructing its child state. A row binds once, using its file as the slot identifier.
+In **Notice center → Downloads**, tap **Queue download tip** twice. The normal hint changes to a tip, with one request waiting. Tap **Done**. The original hint returns and **Last tip** reads **Done tapped**. After a one-second pause the second tip appears. Leave it alone for five seconds. **Last tip** changes to **Timed out**. The requester learns how each turn ended without keeping an ID or running a timer.
+
+[NoticeDownloadsView](App/NoticeDemo/NoticeDemoTab.swift) uses a normal SwiftUI branch inside the Downloads section.
 
 ```swift
-// NoticeDownloadRow.State
-@SharedReader var message: WorkspaceNotice?
-
-init(id: String) {
-    @Dependency(\.notices) var notices
-    self.id = id
-    self._message = notices.message(WorkspaceNotice.row(id))
+if let tip = store.presented(\.$tip) {
+    DownloadTip { tip.send(.doneTapped) }
+        .onAppear { tip.appeared() }
+        .id(tip.id)
+} else {
+    DownloadHint()
 }
 ```
 
-1. On **Check file**, the row reducer calls `notices.post(.fileChecked(file: state.id, number: state.checks))`. The screen receives the request and forwards it to the composed queue.
-2. The row's `.queuedInline(slot:value:)` modifier advertises its location even while `store.message` is nil. A missing row can wait without blocking another file.
-3. When the queue grants the request, `store.message` reads that file's active notice. SwiftUI updates the row. The intermediate features only use ordinary TCA scopes.
-4. **Done** finishes that turn. The same reader immediately reflects the next eligible item or nil. Leaving the workspace clears the dictionary in place, so the reader stays connected for the next visit.
+A stable section around both branches has `.noticeSlot(store, \.$tip)`. It tells the queue where a tip can appear, even when the hint is showing. Keep `.id` outside `.onAppear` so a replacement in the same branch reports its own appearance. Only the queue sets the visible value. The [intent](App/LibraryDemo/WorkspaceNotice.swift) sets the duration and the delay before the next turn in that slot.
 
-The header uses this same pattern for the offline and urgent messages. The host tracks mount, appearance and dismissal IDs internally. The payload comes from the child store.
+### Follow an inline message from four levels down
+
+The path is **Screen → Workspace → Library → Downloads → Row**. Each workspace has a queue and a single read-only projection for its renderers. The screen supplies that projection when constructing the child states. The [slot wrapper](App/NoticeDemo/NoticeClient.swift) uses a `SharedReader` to look up one location.
+
+```swift
+// NoticeDownloadRow.State
+@ObservationStateIgnored @NoticeSlot var message: WorkspaceNotice?
+
+init(id: String) {
+    self.id = id
+    self._message = NoticeSlot(.inline(WorkspaceNotice.row(id)))
+}
+```
+
+1. The row attaches `.noticeSlot(store, \.$message)` to its controls. While that location is missing, the scheduler skips its requests. Other rows stay eligible.
+2. On **Check file**, the row calls `notices.post(.fileChecked(file: state.id, number: state.checks))`. The screen submits the request to its queue.
+3. When the queue grants the turn, `store.presented(\.$message)` provides the active value and callbacks for this turn. The row draws the result where it belongs in its layout.
+4. **Done** calls `item.send(.doneTapped)`. The row's `.notice` action forwards the event to `notices.report`. The queue checks that this turn is current, has appeared and accepts Done. Stale callbacks cannot remove a replacement.
+5. The queue advances that file and publishes the next value or nil. The same reader stays connected across visits.
+
+The header uses the same pattern. **Go offline → Request urgent update → Got it** suspends and then restores the offline banner. Reconnecting while the update is visible clears the underlying condition. Each restored banner gets a fresh turn.
 
 ### Follow a Retry from four levels down
 
@@ -75,7 +93,11 @@ The client gives each call a fresh ID internally. The screen composes the queue 
 Scope(state: \.queue, action: \.queue) { Queue() }
 ```
 
-When the request arrives, the screen sends `.queue(.submit(id: id, intent: notice, source: site))`. Once the queue grants the bottom slot, the toast displays the filename. Retry resumes that specific call and the row receives its own `.retryTapped` action. When the queue finishes an identified request, it sends `.delegate(.requestEnded(id:reason:))`. A dismissal or timeout therefore also resumes the waiting row, even when another request has identical content. For a one-way notice, the Library reducer can simply call `notices.post(.urgentUpdate)`.
+The workspace reads `store.presented(\.$bottom)` and draws the toast. Tapping **Retry** sends `.retryTapped` to the queue. The queue removes the visible grant, and holds the position until the animation reports `exitCompleted()`. The terminal delegate carries the request ID, end reason and accepted response. The visit resumes the matching caller exactly once. Other rows keep waiting.
+
+**Close**, a swipe and timeout use the same queue decisions. A native sheet finishes at `onDismiss`. A caller that cancels its effect stops listening while its accepted request stays in the queue. Use `notices.post` for a one-way request or `await notices.request` to receive an outcome.
+
+The two calls use different admission rules. A one-way post follows `WorkspaceNotice.coalesces`, so two requests for activity history share one card. Repeated toasts keep separate turns. A call that awaits a result always gets its own ID and reply. If you cancel the listener, its toast still runs through the queue and any later Retry has no caller to resume. Keep the effect alive when a button needs the original feature to act.
 
 | Responsibility | Source |
 | --- | --- |
@@ -85,6 +107,8 @@ When the request arrives, the screen sends `.queue(.submit(id: id, intent: notic
 | Visit-scoped inbox, cancellation, and per-request replies | [NoticeVisit.swift](App/NoticeDemo/NoticeVisit.swift) |
 | Inject the dependency, consume requests, and resolve responses | [NoticeScreenFeature.swift](App/NoticeDemo/NoticeScreenFeature.swift) |
 | Read inline messages from the row and library stores | [NoticeDemoTab.swift](App/NoticeDemo/NoticeDemoTab.swift) |
+| Register a location and report a gesture for the current turn | [PresentedNotice.swift](App/NoticeDemo/PresentedNotice.swift) |
+| Validate events, run timers and finish exits | [PresentationQueueSlots.swift](App/QueuedPresentation/Queue/PresentationQueueSlots.swift) |
 | Render standard toasts, overlays and sheets | [NoticeSlots.swift](App/NoticeDemo/NoticeSlots.swift) |
 | Verify local responses, queue ordering, and leaving a workspace | [NoticeDemoTests.swift](Tests/NoticeDemo/NoticeDemoTests.swift) |
 

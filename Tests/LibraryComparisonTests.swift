@@ -3,7 +3,7 @@ import SwiftUI
 import Testing
 @testable import QueuedPresentationDemo
 
-// Mount the actual pages with separate stores. Each host must discover its own presenters.
+// Mount the actual pages with separate stores. Each queue must discover its own presenters.
 extension MountedPresenterTests {
 	@MainActor
 	private struct Libraries {
@@ -72,12 +72,37 @@ extension MountedPresenterTests {
 				}
 				let toasts = screen.queue.activeToasts
 				#expect(Set(toasts.keys) == [.top, .center, .bottom])
-				#expect(screen.queue.availablePresenterIDs == Set(toasts.values.map(\.id)))
-				for toast in toasts.values {
-					screen.send(.queue(.finished(toast.id)))
-				}
-				try await eventually { screen.queue.availablePresenterIDs.isEmpty }
+				#expect(toasts.values.allSatisfy { screen.queue.canPresent($0) })
+				let workspace = screen.scope(state: \.workspace, action: \.workspace)
+				workspace.presented(\.$top)?.send(.closeTapped)
+				workspace.presented(\.$center)?.send(.closeTapped)
+				workspace.presented(\.$bottom)?.send(.closeTapped)
+				try await eventually { screen.grants.isEmpty && screen.queue.activeToasts.isEmpty }
 			}
+		}
+	}
+
+	@Test func downloadsSwapTheHintForTimedTipsAndReportUserDismissal() async throws {
+		let pair = Libraries()
+		let screen = pair.notices
+		let downloads = screen.scope(state: \.workspace.library.downloads, action: \.workspace.library.downloads)
+		screen.send(.enter)
+		defer { screen.send(.leave) }
+		try await withWindow(NoticeLibraryPage(screen: screen)) { _ in
+			downloads.send(.queueTip)
+			downloads.send(.queueTip)
+			try await eventually {
+				screen.queue.inlineGrants[WorkspaceNotice.tip]?.appeared == true && screen.queue.pending.count == 1
+			}
+			let first = try #require(downloads.presented(\.$tip))
+			first.send(.doneTapped)
+			try await eventually { downloads.lastTipOutcome == .ended(.dismissed) && downloads.tip == nil }
+			await pair.clock.advance(by: .seconds(1))
+			try await eventually { screen.queue.inlineGrants[WorkspaceNotice.tip]?.appeared == true }
+			#expect(downloads.presented(\.$tip)?.id != first.id)
+			await pair.clock.advance(by: .seconds(5))
+			try await eventually { downloads.lastTipOutcome == .ended(.timedOut) && downloads.tip == nil }
+			#expect(screen.queue.pending.isEmpty)
 		}
 	}
 
@@ -97,9 +122,10 @@ extension MountedPresenterTests {
 				}
 			}
 			let centerA = try #require(pair.owned.queue.activeToasts[.center]?.id)
-			let centerB = try #require(pair.notices.queue.activeToasts[.center]?.id)
+			let workspace = pair.notices.scope(state: \.workspace, action: \.workspace)
 			pair.owned.send(.queue(.finished(centerA)))
-			pair.notices.send(.queue(.finished(centerB)))
+			workspace.presented(\.$center)?.send(.swiped)
+			try await eventually { pair.notices.queue.activeToasts[.center] == nil }
 			#expect(pair.queues.allSatisfy { Set($0.activeToasts.keys) == [.top, .bottom] && $0.displayedToasts.count == 2 })
 			await pair.clock.advance(by: OwnedScreenFeature.Queue.toastDuration)
 			try await eventually { pair.queues.allSatisfy { $0.activeToasts.isEmpty } }
@@ -141,7 +167,7 @@ extension MountedPresenterTests {
 				guard queue.pending.map(\.intent) == [.exampleSheet(after: first)] else { return false }
 				switch first {
 				case .toast: return queue.displayedToasts.count == 1 && queue.activeModal == nil
-				case .history: return queue.activeModal?.intent == .activityHistory
+				case .history: return queue.activeModal?.intent == .activityHistory && queue.events.contains { $0.phase == .appeared }
 				}
 			}
 			let sheetID = try #require(queue.pending.first?.id)
@@ -151,7 +177,11 @@ extension MountedPresenterTests {
 				await pair.clock.advance(by: OwnedScreenFeature.Queue.toastDuration)
 			case .history:
 				let id = try #require(queue.activeModal?.id)
-				queue.send(.dismissModal(id))
+				if featureOwned {
+					queue.send(.dismissModal(id))
+				} else {
+					pair.notices.scope(state: \.workspace, action: \.workspace).presented(\.$history)?.send(.closeTapped)
+				}
 			}
 			try await eventually {
 				queue.mountedModalID == sheetID && queue.events.contains { $0.request.id == sheetID && $0.phase == .appeared }
@@ -161,7 +191,7 @@ extension MountedPresenterTests {
 				#expect(pair.owned.workspace.library.sheet?.after == first)
 				pair.owned.send(.workspace(.library(.sheet(.presented(id: sheetID, .done)))))
 			} else {
-				queue.send(.dismissModal(sheetID))
+				pair.notices.scope(state: \.workspace, action: \.workspace).presented(\.$sheet)?.send(.doneTapped)
 			}
 			try await eventually { queue.activeModal == nil && queue.mountedModalID == nil }
 			#expect(queue.events.filter { $0.request.id == sheetID && $0.phase == .finished }.count == 1)
@@ -225,26 +255,34 @@ extension MountedPresenterTests {
 			}
 			let slot = WorkspaceNotice.row(file)
 			let first = try #require(pair.owned.queue.activeInline[slot]?.id)
-			let second = try #require(pair.notices.queue.activeInline[slot]?.id)
+			try await eventually { pair.notices.queue.inlineGrants[slot]?.appeared == true }
+			let rows: [StoreOf<NoticeDownloadRow>] = Array(notices.scope(state: \.downloads.rows, action: \.downloads.rows))
 			pair.owned.send(.queue(.finished(first)))
-			pair.notices.send(.queue(.finished(second)))
+			rows.first { $0.state.id == file }?.presented(\.$message)?.send(.doneTapped)
 			try await eventually {
+				pair.notices.queue.inlineGrants[slot]?.appeared == true &&
 				owned.downloads.rows.map(\.message) == [2, 1] &&
 				notices.downloads.rows.map(\.message) == [.fileChecked(file: file, number: 2), .fileChecked(file: other, number: 1)]
 			}
 
 			owned.send(.connectionToggled)
 			notices.send(.connectionToggled)
-			try await eventually { owned.header == .offline && notices.header == .offline }
+			try await eventually {
+				owned.header == .offline && notices.header == .offline &&
+				pair.notices.queue.inlineGrants[WorkspaceNotice.header]?.appeared == true
+			}
 			owned.send(.urgentUpdate)
 			notices.send(.urgentUpdate)
 			try await eventually { owned.header == .urgentUpdate && notices.header == .urgentUpdate }
 			let header = WorkspaceNotice.header
 			let ownedUpdate = try #require(pair.owned.queue.activeInline[header]?.id)
-			let noticeUpdate = try #require(pair.notices.queue.activeInline[header]?.id)
+			try await eventually { pair.notices.queue.inlineGrants[header]?.appeared == true }
 			pair.owned.send(.queue(.finished(ownedUpdate)))
-			pair.notices.send(.queue(.finished(noticeUpdate)))
-			try await eventually { owned.header == .offline && notices.header == .offline }
+			notices.presented(\.$header)?.send(.acknowledged)
+			try await eventually {
+				owned.header == .offline && notices.header == .offline &&
+				pair.notices.queue.inlineGrants[WorkspaceNotice.header]?.appeared == true
+			}
 			owned.send(.connectionToggled)
 			notices.send(.connectionToggled)
 			try await eventually { owned.header == nil && notices.header == nil }
@@ -280,9 +318,9 @@ extension MountedPresenterTests {
 				}
 			}
 			let ownedID = try #require(pair.owned.queue.activeToasts[.bottom]?.id)
-			let noticeID = try #require(pair.notices.queue.activeToasts[.bottom]?.id)
+			let workspace = pair.notices.scope(state: \.workspace, action: \.workspace)
 			owned.send(.downloads(.rows(.element(id: other, action: .failure(.presented(id: ownedID, .retryTapped))))))
-			pair.notices.send(.retry(noticeID))
+			workspace.presented(\.$bottom)?.send(.retryTapped)
 			try await eventually {
 				owned.downloads.rows.map(\.retries) == [0, 1] && notices.downloads.rows.map(\.retries) == [0, 1] &&
 				[pair.owned.queue, pair.notices.queue].allSatisfy { $0.activeModal?.intent == .activityHistory }

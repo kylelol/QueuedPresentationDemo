@@ -3,27 +3,43 @@ import Foundation
 
 @Reducer
 struct NoticeScreenFeature {
-	typealias Queue = PresentationQueueFeature<WorkspaceNotice>
+	typealias Queue = NoticeQueue
 
 	@ObservableState
 	struct State: Equatable {
 		let name: String
 		var workspace: NoticeWorkspaceFeature.State
-		var queue: Queue.State
+		var queue = Queue.State(visibility: .offscreen)
 		var visitID: UUID?
 		var reenterAfterDismissal = false
 		var history: [DownloadActivity] = []
+		@Shared var grants: NoticeGrants
 
 		init(name: String) {
 			self.name = name
-			let queue = Queue.State(visibility: .offscreen)
-			self.queue = queue
-			// The rows bind their readers during initialization, before the first action.
+			let grants = Shared<NoticeGrants>(value: [:])
+			self._grants = grants
 			self.workspace = withDependencies {
-				$0.notices = .liveValue.reading(SharedReader(queue.$inlineGrants))
+				$0.notices = .liveValue.reading(SharedReader(grants))
 			} operation: {
 				NoticeWorkspaceFeature.State()
 			}
+		}
+
+		// Publish a read-only projection. The scheduler retains outgoing requests until exit completes.
+		mutating func publishGrants() {
+			var next: NoticeGrants = [:]
+			func include(_ request: Queue.Request, turnID: UUID? = nil) {
+				guard queue.exiting[request.id] == nil, queue.dismissingModalID != request.id else { return }
+				let turn = Queue.Turn(requestID: request.id, id: turnID ?? request.id)
+				next[request.kind] = NoticeGrant(turn: turn, value: request.intent)
+			}
+			if queue.visibility == .selected {
+				for toast in queue.activeToasts.values { include(toast) }
+				for grant in queue.inlineGrants.values { include(grant.request, turnID: grant.id) }
+				if let modal = queue.activeModal { include(modal) }
+			}
+			if grants != next { $grants.withLock { $0 = next } }
 		}
 	}
 
@@ -32,10 +48,8 @@ struct NoticeScreenFeature {
 		case workspace(NoticeWorkspaceFeature.Action)
 		case received(visit: UUID, NoticeVisit.Command)
 		case queue(Queue.Action)
-		case retry(UUID)
 	}
 
-	// This instance belongs to this screen's store. Continuations never enter reducer state.
 	private let currentVisit = LockIsolated<NoticeVisit?>(nil)
 	@Dependency(\.uuid) var uuid
 
@@ -44,6 +58,7 @@ struct NoticeScreenFeature {
 		Scope(state: \.workspace, action: \.workspace) { NoticeWorkspaceFeature() }
 			.transformDependency(\.notices) { $0 = currentVisit.value?.client ?? .liveValue }
 		Reduce { state, action in
+			if case .queue = action { state.publishGrants() }
 			switch action {
 			case .enter:
 				if state.queue.visibility == .awaitingDismissal {
@@ -51,7 +66,7 @@ struct NoticeScreenFeature {
 					return .none
 				}
 				guard state.visitID == nil else { return .none }
-				let visit = NoticeVisit(grants: SharedReader(state.queue.$inlineGrants))
+				let visit = NoticeVisit(grants: SharedReader(state.$grants))
 				let id = uuid()
 				currentVisit.setValue(visit)
 				state.visitID = id
@@ -62,48 +77,47 @@ struct NoticeScreenFeature {
 
 			case .leave:
 				state.reenterAfterDismissal = false
-				guard state.visitID != nil else { return .none }
-				currentVisit.value?.close()
-				currentVisit.setValue(nil)
-				state.visitID = nil
+				guard state.queue.visibility == .selected else { return .none }
+				// Keep the channel alive until the native sheet reports onDismiss.
 				state.queue.visibility = .awaitingDismissal
 				return .send(.queue(state.queue.mountedModalID.map(Queue.Action.dismissModal) ?? .endVisit))
 
 			case .queue(.finished) where state.queue.visibility == .awaitingDismissal && state.queue.mountedModalID == nil:
 				return .send(.queue(.endVisit))
 
-			case .queue(.endVisit) where state.reenterAfterDismissal:
+			case .queue(.endVisit):
+				guard state.queue.visibility == .offscreen else { return .none }
+				currentVisit.value?.close()
+				currentVisit.setValue(nil)
+				state.visitID = nil
+				guard state.reenterAfterDismissal else { return .none }
 				state.reenterAfterDismissal = false
 				return .send(.enter)
 
 			case let .received(visit, command):
 				guard state.visitID == visit else { return .none }
 				switch command {
-				case let .submit(id, notice, site):
-					if notice == .offline || notice == .activityHistory, state.queue.outstanding(notice) != nil {
-						currentVisit.value?.resolve(id, with: .ended(.withdrawn))
-						return .none
-					}
+				case let .slot(event):
+					return .send(.queue(.slot(event)))
+				case _ where state.queue.visibility != .selected:
+					return .none
+				case let .post(notice, site):
+					return .send(.queue(.command(.submit([notice], source: site))))
+				case let .request(id, notice, site):
 					if case .downloadFailed = notice {
 						state.history.append(DownloadActivity(id: uuid(), message: notice.title))
 					}
 					return .send(.queue(.submit(id: id, intent: notice, source: site)))
-				case let .withdraw(id):
-					return .send(.queue(.withdraw(id: id)))
-				case .clearOffline:
-					return .send(.queue(.command(.withdraw(.offline))))
+				case let .connectionChanged(online, site):
+					return .send(.queue(.command(online ? .withdraw(.offline) : .submit([.offline], source: site))))
 				}
 
-			case let .retry(id):
-				guard let toast = state.queue.activeToasts[.bottom], toast.id == id,
-					  state.queue.displayedToasts.contains(id), case let .downloadFailed(file) = toast.intent
-				else { return .none }
-				state.history.append(DownloadActivity(id: uuid(), message: "Retried \(file)"))
-				currentVisit.value?.resolve(id, with: .retryTapped)
-				return .send(.queue(.finished(id)))
-
-			case let .queue(.delegate(.requestEnded(id, reason))):
-				currentVisit.value?.resolve(id, with: .ended(reason))
+			case let .queue(.delegate(.requestEnded(id, reason, response))):
+				let retry = reason == .dismissed && response == .retryTapped
+				let notice = currentVisit.value?.resolve(id, with: retry ? .retryTapped : .ended(reason))
+				if retry, case let .downloadFailed(file) = notice {
+					state.history.append(DownloadActivity(id: uuid(), message: "Retried \(file)"))
+				}
 				return .none
 
 			case .workspace, .queue:

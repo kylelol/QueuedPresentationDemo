@@ -81,17 +81,24 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 		let queueID: UUID
 		var visibility: Visibility
 
-		init(
-			queueID: UUID = UUID(), visibility: Visibility = .selected,
-			inlineGrants: Shared<[String: InlineGrant]> = Shared(value: [:])
-		) {
+		init(queueID: UUID = UUID(), visibility: Visibility = .selected) {
 			self.queueID = queueID
 			self.visibility = visibility
-			self._inlineGrants = inlineGrants
 		}
+
 		// Screen-local occurrence → wrapper identity, retained through native dismissal.
 		var registrations: IdentifiedArrayOf<Registration> = []
 		var availablePresenterIDs: Set<UUID> = []
+		// Distributed presenters register a stable location even when it has no requests.
+		var mountedSlots: [Kind: Set<UUID>] = [:]
+		var exiting: [UUID: QueuedPresentationLifecycle.EndReason] = [:]
+		var coolingDown: [Kind: UUID] = [:]
+		var responses: [UUID: Intent.Response] = [:]
+
+		func canPresent(_ request: Request) -> Bool {
+			availablePresenterIDs.contains(request.id) || mountedSlots[request.kind]?.isEmpty == false
+		}
+
 		// Keep each original deadline through mount changes and in-place priority promotions.
 		var deadlines: [UUID: AnyClock<Duration>.Instant] = [:]
 		var activeModal: Request?
@@ -100,8 +107,7 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 		var dismissingModalID: UUID? { modalDismissal == nil ? nil : activeModal?.id }
 		var displayedToasts: Set<UUID> = []
 		var activeToasts: [Placement: Request] = [:]
-		// The queue is the only writer. A screen can give descendants readers for individual slots.
-		@Shared var inlineGrants: [String: InlineGrant]
+		var inlineGrants: [String: InlineGrant] = [:]
 		var activeInline: [String: Request] { inlineGrants.mapValues(\.request) }
 
 		func inlineGrantID(for requestID: UUID) -> UUID? {
@@ -136,7 +142,7 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 			grantedRequest(id) != nil
 		}
 
-		fileprivate mutating func release(_ id: UUID) -> Request? {
+		mutating func release(_ id: UUID) -> Request? {
 			if let modal = activeModal, modal.id == id {
 				activeModal = nil
 				mountedModalID = nil
@@ -144,7 +150,7 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 				return modal
 			}
 			if let slot = inlineGrants.first(where: { $0.value.request.id == id })?.key {
-				return $inlineGrants.withLock { $0.removeValue(forKey: slot)?.request }
+				return inlineGrants.removeValue(forKey: slot)?.request
 			}
 			guard let edge = activeToasts.first(where: { $0.value.id == id })?.key else { return nil }
 			return activeToasts.removeValue(forKey: edge)
@@ -162,16 +168,16 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 		fileprivate mutating func deferInlineRequests() -> [Request] {
 			guard !inlineGrants.isEmpty else { return [] }
 			let urgentSlots = Set(pending.compactMap { request -> String? in
-				guard visibility == .selected, request.priority == .high, availablePresenterIDs.contains(request.id),
+				guard visibility == .selected, request.priority == .high, canPresent(request),
 					  case let .inline(slot) = request.kind else { return nil }
 				return slot
 			})
 			// Sorting keeps lifecycle delivery deterministic when several presenters unmount together.
 			return inlineGrants.keys.sorted().compactMap { slot in
 				guard let request = inlineGrants[slot]?.request,
-					  !availablePresenterIDs.contains(request.id) || (request.priority == .normal && urgentSlots.contains(slot))
+					  !canPresent(request) || (request.priority == .normal && urgentSlots.contains(slot))
 				else { return nil }
-				return $inlineGrants.withLock { $0.removeValue(forKey: slot)?.request }
+				return inlineGrants.removeValue(forKey: slot)?.request
 			}
 		}
 
@@ -183,11 +189,11 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 			// Pending retains arrival order. Skip occupied toast positions within each priority.
 			// The first pending modal takes precedence over candidates behind it.
 			for priority in [Priority.high, .normal] {
-				for request in pending where request.priority == priority && availablePresenterIDs.contains(request.id) {
+				for request in pending where request.priority == priority && canPresent(request) && coolingDown[request.kind] == nil {
 					switch request.kind {
 					case let .inline(slot):
 						guard inlineGrants[slot] == nil else { continue }
-						$inlineGrants.withLock { $0[slot] = InlineGrant(id: makeGrantID(), request: request) }
+						inlineGrants[slot] = InlineGrant(id: makeGrantID(), request: request)
 						transitions.append(Event(request: request, phase: .granted))
 					case .sheet, .alert, .overlayAlert:
 						guard canAdmitModalOrToast else { continue }
@@ -229,6 +235,9 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 		case delegate(Delegate)
 		case resumeAdmissions, endVisit
 		case presentersChanged(Set<UUID>)
+		case slot(SlotEvent)
+		case displayElapsed(Turn)
+		case cooldownElapsed(Kind, UUID)
 		case toastAppeared(UUID), toastTimedOut(UUID)
 		case inlineAppeared(id: UUID, grantID: UUID, site: PresentationSource)
 		case modalPresenterMounted(UUID), modalAppeared(UUID)
@@ -240,16 +249,16 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 	}
 
 	enum Delegate: Equatable {
-		case requestEnded(id: UUID, reason: QueuedPresentationLifecycle.EndReason)
+		case requestEnded(id: UUID, reason: QueuedPresentationLifecycle.EndReason, response: Intent.Response? = nil)
 	}
 
-	static var toastDuration: Duration { .seconds(4) }
+	static var toastDuration: Duration { PresentationTiming.toastDuration }
 	static var pendingLifetime: Duration { .seconds(60) }
 	@Dependency(\.uuid) var uuid
 	@Dependency(\.presentationClock) var clock
 	@Dependency(QueueAnalytics<Intent>.self) var analytics
 
-	private struct DisplayID: Hashable {
+	struct DisplayID: Hashable {
 		let queueID: UUID
 		let attemptID: UUID
 	}
@@ -272,12 +281,25 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 				guard state.visibility == .awaitingDismissal, state.mountedModalID == nil else { return .none }
 				let queueID = state.queueID
 				let expiryTimers = state.deadlines.keys.map { Effect<Action>.cancel(id: ExpiryID(queueID: queueID, attemptID: $0)) }
-				let displayTimers = state.displayedToasts.map { Effect<Action>.cancel(id: DisplayID(queueID: queueID, attemptID: $0)) }
+				let visibleIDs = Array(state.displayedToasts) + [state.activeModal?.id].compactMap { $0 }
+				let displayTimers = visibleIDs.map { Effect<Action>.cancel(id: DisplayID(queueID: queueID, attemptID: $0)) }
+				let slotTimers = state.coolingDown.values.map { Effect<Action>.cancel(id: CooldownID(queueID: queueID, id: $0)) }
+				let inlineTimers = state.inlineGrants.values.map { Effect<Action>.cancel(id: DisplayID(queueID: queueID, attemptID: $0.id)) }
 				let completions = state.completionIDs.map { Effect<Action>.send(.delegate(.requestEnded(id: $0, reason: .offscreen))) }
-				// Readers belong to the screen, so keep their reference across visits.
-				state.$inlineGrants.withLock { $0.removeAll() }
-				state = State(queueID: queueID, visibility: .offscreen, inlineGrants: state.$inlineGrants)
-				return .merge(expiryTimers + displayTimers + completions)
+				state = State(queueID: queueID, visibility: .offscreen)
+				return .merge(expiryTimers + displayTimers + slotTimers + inlineTimers + completions)
+
+			case let .slot(event):
+				return handleSlot(event, in: &state)
+
+			case let .displayElapsed(turn):
+				guard state.currentTurn(turn.requestID) == turn else { return .none }
+				return beginExit(turn, reason: .timedOut, in: &state)
+
+			case let .cooldownElapsed(kind, id):
+				guard state.coolingDown[kind] == id else { return .none }
+				state.coolingDown[kind] = nil
+				return schedule(in: &state)
 
 			case .resumeAdmissions:
 				return schedule(in: &state)
@@ -311,23 +333,21 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 				guard let request = state.activeToasts.values.first(where: { $0.id == id }),
 					  state.displayedToasts.insert(id).inserted else { return .none }
 				let appearance = record([Event(request: request, phase: .appeared)], in: &state)
-				let timer = Effect<Action>.run { [clock] send in
-					try await clock.sleep(for: Self.toastDuration)
-					await send(.toastTimedOut(id))
-				}
-				.cancellable(id: DisplayID(queueID: state.queueID, attemptID: id))
+				let timer = displayTimer(for: request, turnID: id, queueID: state.queueID)
 				return .merge(appearance, timer)
 
 			case let .toastTimedOut(id):
-				guard state.displayedToasts.contains(id), let request = state.release(id) else { return .none }
-				return schedule(after: Event(request: request, phase: .timedOut), in: &state)
+				guard state.displayedToasts.contains(id), let turn = state.currentTurn(id) else { return .none }
+				return beginExit(turn, reason: .timedOut, in: &state)
 
 			case let .inlineAppeared(id, grantID, site):
 				guard let (slot, grant) = state.inlineGrants.first(where: { $0.value.request.id == id }),
 					  grant.id == grantID, !grant.appeared else { return .none }
-				state.$inlineGrants.withLock { $0[slot]?.appeared = true }
-				return record([Event(request: grant.request, phase: .presenterAttached, modifierSite: site),
-							   Event(request: grant.request, phase: .appeared)], in: &state)
+				state.inlineGrants[slot]?.appeared = true
+				let timer = displayTimer(for: grant.request, turnID: grantID, queueID: state.queueID)
+				let appearance = record([Event(request: grant.request, phase: .presenterAttached, modifierSite: site),
+										 Event(request: grant.request, phase: .appeared)], in: &state)
+				return .merge(timer, appearance)
 
 			case let .modalPresenterMounted(id):
 				if state.activeModal?.id == id { state.mountedModalID = id }
@@ -337,7 +357,10 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 				guard let modal = state.activeModal, modal.id == id, state.modalDismissal == nil,
 					  state.events.last(where: { $0.request.id == id && ($0.phase == .granted || $0.phase == .appeared) })?.phase == .granted
 				else { return .none }
-				return record([Event(request: modal, phase: .appeared)], in: &state)
+				let appearance = record([Event(request: modal, phase: .appeared)], in: &state)
+				guard state.mountedSlots[modal.kind] != nil else { return appearance }
+				let timer = displayTimer(for: modal, turnID: id, queueID: state.queueID)
+				return .merge(appearance, timer)
 
 			case let .presenterAttached(id, site):
 				guard let grant = state.grantedRequest(id), state.dismissingModalID != id else { return .none }
@@ -360,6 +383,9 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 
 			case let .finished(id):
 				let wasWithdrawn = state.activeModal?.id == id && state.modalDismissal == .withdrawal
+				if !wasWithdrawn, state.exiting[id] != nil, let turn = state.currentTurn(id) {
+					return finishExit(turn, in: &state)
+				}
 				guard let request = state.release(id) else { return .none }
 				return schedule(after: Event(request: request, phase: wasWithdrawn ? .withdrawn : .finished), in: &state)
 
@@ -370,7 +396,7 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 		}
 	}
 
-	private func dismissModal(_ id: UUID, in state: inout State) -> Effect<Action> {
+	func dismissModal(_ id: UUID, in state: inout State) -> Effect<Action> {
 		guard let active = state.activeModal, active.id == id, state.modalDismissal == nil else { return .none }
 		if state.mountedModalID != id {
 			// Only a mounted native presenter can deliver a future dismissal callback.
@@ -445,16 +471,16 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 		.cancellable(id: ExpiryID(queueID: queueID, attemptID: id), cancelInFlight: true)
 	}
 
-	private func reconcilePresenters(in state: inout State) -> Effect<Action> {
+	func reconcilePresenters(in state: inout State) -> Effect<Action> {
 		var deferred: [Request] = []
 		var completed: [Event] = []
-		if let modal = state.activeModal, !state.availablePresenterIDs.contains(modal.id),
+		if let modal = state.activeModal, !state.canPresent(modal),
 		   state.mountedModalID != modal.id, state.modalDismissal == nil {
 			_ = state.release(modal.id)
 			deferred.append(modal)
 		}
 		for edge in Placement.allCases {
-			guard let toast = state.activeToasts[edge], !state.availablePresenterIDs.contains(toast.id) else { continue }
+			guard let toast = state.activeToasts[edge], !state.canPresent(toast) else { continue }
 			if state.displayedToasts.contains(toast.id) {
 				// The current visit still owns its presenters until a deferred page switch commits.
 				guard state.visibility == .selected else { continue }
@@ -485,8 +511,9 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 		return expired.map { Event(request: $0, phase: .expired) }
 	}
 
-	private func schedule(recording initial: [Event], in state: inout State) -> Effect<Action> {
+	func schedule(recording initial: [Event], in state: inout State) -> Effect<Action> {
 		var events = initial + takeExpired(in: &state)
+		let previousInline = state.inlineGrants
 		let deferred = state.deferInlineRequests()
 		if !deferred.isEmpty {
 			state.restorePending(deferred)
@@ -496,13 +523,21 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 		events += state.admitPending(makeGrantID: { uuid() })
 		let queueID = state.queueID
 		var effects: [Effect<Action>] = []
+		for (slot, grant) in previousInline where state.inlineGrants[slot]?.id != grant.id && grant.request.intent.timing.duration != nil {
+			effects.append(.cancel(id: DisplayID(queueID: queueID, attemptID: grant.id)))
+		}
 		for event in events {
 			switch event.phase.lifecycle {
 			case let .ended(reason):
 				state.deadlines[event.request.id] = nil
 				effects.append(.cancel(id: ExpiryID(queueID: queueID, attemptID: event.request.id)))
+				if event.request.intent.timing.duration != nil {
+					effects.append(.cancel(id: DisplayID(queueID: queueID, attemptID: event.request.id)))
+				}
+				state.exiting[event.request.id] = nil
+				let response = state.responses.removeValue(forKey: event.request.id)
 				if state.completionIDs.remove(event.request.id) != nil {
-					effects.append(.send(.delegate(.requestEnded(id: event.request.id, reason: reason))))
+					effects.append(.send(.delegate(.requestEnded(id: event.request.id, reason: reason, response: response))))
 				}
 			case .deferred:
 				if let deadline = state.deadlines[event.request.id], state.pending.contains(where: { $0.id == event.request.id }) {
@@ -514,11 +549,7 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 				break
 			}
 		}
-		let ended = state.displayedToasts.filter { !state.isGranted($0) }
-		for id in ended {
-			state.displayedToasts.remove(id)
-			effects.append(.cancel(id: DisplayID(queueID: queueID, attemptID: id)))
-		}
+		state.displayedToasts.formIntersection(state.activeToasts.values.map(\.id))
 		if !events.isEmpty { effects.append(record(events, in: &state)) }
 		return .merge(effects)
 	}
@@ -529,7 +560,7 @@ struct PresentationQueueFeature<Intent: QueuedPresentationIntent> {
 		return schedule(after: Event(request: request, phase: phase), in: &state)
 	}
 
-	private func record(_ events: [Event], in state: inout State) -> Effect<Action> {
+	func record(_ events: [Event], in state: inout State) -> Effect<Action> {
 		state.events.append(contentsOf: events)
 		return .run { [analytics] _ in
 			for event in events { analytics.record(event) }

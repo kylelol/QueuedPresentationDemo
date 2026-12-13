@@ -6,6 +6,7 @@ protocol QueuedPresentationIntent: Equatable, Sendable {
 	var title: String { get }
 	var kind: QueuedPresentationKind { get }
 	var priority: QueuedPresentationPriority { get }
+	var timing: PresentationTiming { get }
 	var coalesces: Bool { get }
 	var interruptsVisibleToasts: Bool { get }
 	var expiresWhilePending: Bool { get }
@@ -13,7 +14,17 @@ protocol QueuedPresentationIntent: Equatable, Sendable {
 	func accepts(_ response: Response) -> Bool
 }
 
+struct PresentationTiming: Equatable, Sendable {
+	static let toastDuration: Duration = .seconds(4)
+	var duration: Duration?
+	var cooldown: Duration = .zero
+}
+
 extension QueuedPresentationIntent {
+	var timing: PresentationTiming {
+		if case .toast = kind { return PresentationTiming(duration: PresentationTiming.toastDuration) }
+		return PresentationTiming()
+	}
 	var priority: QueuedPresentationPriority { .normal }
 	var coalesces: Bool { true }
 	var interruptsVisibleToasts: Bool { false }
@@ -26,7 +37,7 @@ enum QueuedPresentationPriority: Sendable { case normal, high }
 
 enum ToastPlacement: String, CaseIterable, Hashable, Sendable { case top, center, bottom }
 
-enum QueuedPresentationKind: Equatable, Sendable {
+enum QueuedPresentationKind: Hashable, Sendable {
 	case sheet, alert, overlayAlert, toast(ToastPlacement), inline(String)
 
 	var label: String {

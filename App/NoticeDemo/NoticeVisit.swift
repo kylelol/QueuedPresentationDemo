@@ -5,31 +5,38 @@ import Foundation
 /// A client captured by a delayed effect keeps its originating visit, even after a tab switch.
 final class NoticeVisit: Sendable {
 	enum Command: Equatable, Sendable {
-		case submit(UUID, WorkspaceNotice, PresentationSource)
-		case withdraw(UUID)
-		case clearOffline
+		case post(WorkspaceNotice, PresentationSource)
+		case request(UUID, WorkspaceNotice, PresentationSource)
+		case slot(NoticeQueue.SlotEvent)
+		case connectionChanged(Bool, PresentationSource)
+	}
+
+	private struct Listener {
+		let notice: WorkspaceNotice
+		let reply: CheckedContinuation<NoticeOutcome, Never>
 	}
 
 	private struct Replies {
 		var isOpen = true
-		var waiting: [UUID: CheckedContinuation<NoticeOutcome, Never>] = [:]
+		var waiting: [UUID: Listener] = [:]
 	}
 
 	let commands: AsyncStream<Command>
-	private let grants: SharedReader<[String: NoticeScreenFeature.Queue.InlineGrant]>
+	private let grants: SharedReader<NoticeGrants>
 	private let input: AsyncStream<Command>.Continuation
 	private let replies = LockIsolated(Replies())
 
-	init(grants: SharedReader<[String: NoticeScreenFeature.Queue.InlineGrant]>) {
+	init(grants: SharedReader<NoticeGrants>) {
 		self.grants = grants
 		(commands, input) = AsyncStream.makeStream()
 	}
 
 	var client: NoticeClient {
 		NoticeClient(
-			submit: { [self] notice, site in input.yield(.submit(UUID(), notice, site)) },
+			submit: { [self] notice, site in input.yield(.post(notice, site)) },
 			awaitResponse: { [self] notice, site in await request(notice, site: site) },
-			clearOffline: { [self] in input.yield(.clearOffline) }
+			report: { [self] in input.yield(.slot($0)) },
+			connectionChanged: { [self] in input.yield(.connectionChanged($0, .init())) }
 		).reading(grants)
 	}
 
@@ -39,24 +46,26 @@ final class NoticeVisit: Sendable {
 			await withCheckedContinuation { reply in
 				replies.withValue { state in
 					guard state.isOpen, !Task.isCancelled else {
-						reply.resume(returning: .ended(state.isOpen ? .withdrawn : .offscreen))
+						reply.resume(returning: state.isOpen ? .listenerCancelled : .ended(.offscreen))
 						return
 					}
-					state.waiting[id] = reply
-					input.yield(.submit(id, notice, site))
+					state.waiting[id] = Listener(notice: notice, reply: reply)
+					input.yield(.request(id, notice, site))
 				}
 			}
 		} onCancel: { [self] in
 			replies.withValue { state in
-				guard let reply = state.waiting.removeValue(forKey: id) else { return }
-				input.yield(.withdraw(id))
-				reply.resume(returning: .ended(.withdrawn))
+				guard let listener = state.waiting.removeValue(forKey: id) else { return }
+				// Cancelling a listener never withdraws an accepted request.
+				listener.reply.resume(returning: .listenerCancelled)
 			}
 		}
 	}
 
-	func resolve(_ id: UUID, with result: NoticeOutcome) {
-		replies.withValue { $0.waiting.removeValue(forKey: id) }?.resume(returning: result)
+	func resolve(_ id: UUID, with result: NoticeOutcome) -> WorkspaceNotice? {
+		let listener = replies.withValue { $0.waiting.removeValue(forKey: id) }
+		listener?.reply.resume(returning: result)
+		return listener?.notice
 	}
 
 	func close() {
@@ -66,6 +75,6 @@ final class NoticeVisit: Sendable {
 			return Array(state.waiting.values)
 		}
 		input.finish()
-		for reply in outstanding { reply.resume(returning: .ended(.offscreen)) }
+		for listener in outstanding { listener.reply.resume(returning: .ended(.offscreen)) }
 	}
 }

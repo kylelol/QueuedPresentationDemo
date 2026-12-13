@@ -650,7 +650,7 @@ struct PresentationQueueTests {
 			switch request.kind {
 			case .alert, .overlayAlert, .sheet: $0.activeModal = request
 			case let .toast(edge): $0.activeToasts[edge] = request
-			case let .inline(slot): $0.$inlineGrants.withLock { $0[slot] = .init(id: Self.fixtureGrantID, request: request) }
+			case let .inline(slot): $0.inlineGrants[slot] = .init(id: Self.fixtureGrantID, request: request)
 			}
 			$0.events += [Event(request: request, phase: .requested), Event(request: request, phase: .granted)]
 		}
@@ -674,7 +674,7 @@ struct PresentationQueueTests {
 				$0.activeModal = nil
 				$0.modalDismissal = nil
 			case let .toast(edge): $0.activeToasts[edge] = nil
-			case let .inline(slot): $0.$inlineGrants.withLock { $0[slot] = nil }
+			case let .inline(slot): $0.inlineGrants[slot] = nil
 			}
 			$0.events.append(Event(request: request, phase: .finished))
 			for grant in next {
@@ -682,7 +682,7 @@ struct PresentationQueueTests {
 				switch grant.kind {
 				case .alert, .overlayAlert, .sheet: $0.activeModal = grant
 				case let .toast(edge): $0.activeToasts[edge] = grant
-				case let .inline(slot): $0.$inlineGrants.withLock { $0[slot] = .init(id: Self.fixtureGrantID, request: grant) }
+				case let .inline(slot): $0.inlineGrants[slot] = .init(id: Self.fixtureGrantID, request: grant)
 				}
 				$0.events.append(Event(request: grant, phase: .granted))
 			}

@@ -1,6 +1,6 @@
 # One download library, two TCA APIs
 
-Open **Feature-owned**, then **Notice center**. Each tab starts with the same files, controls and queue rules. The stores are independent. The third tab, **Queue lab**, keeps the room examples for native sheets, alerts and editor lifecycles.
+Open **Feature-owned**, then **Notice center**. Both tabs share file controls and queue rules. Notice center also has a [timed tip](DEMO.md#swap-two-child-views) that replaces a child view in place. The stores are independent. The third tab, **Queue lab**, keeps the room examples for native sheets, alerts and editor lifecycles.
 
 ## Start with the same gesture
 
@@ -51,7 +51,7 @@ The parent downloads reducer records the row’s activity. The library owns the 
 
 ### Notice center
 
-The row captures the [client](App/NoticeDemo/NoticeClient.swift) when it starts its effect. The screen records activity and renders the standard toast. Retry resumes exactly one call through [NoticeVisit](App/NoticeDemo/NoticeVisit.swift).
+The row captures the [client](App/NoticeDemo/NoticeClient.swift) when it starts its effect. The screen records activity. The workspace renders the standard toast. After the exit animation, Retry resumes exactly one call through [NoticeVisit](App/NoticeDemo/NoticeVisit.swift).
 
 ```swift
 @Dependency(\.notices) var notices
@@ -75,13 +75,13 @@ Tap **Check file** twice on one file and once on the other. Both rows can displa
 
 | Row code | Feature-owned | Notice center |
 | --- | --- | --- |
-| State | `@ObservationStateIgnored @QueuedPresentation var message: Int?` | `@SharedReader var message: WorkspaceNotice?` |
-| Connect | `.inline(\.$message, action: \.message, intent: { state, number in .fileChecked(file: state.id, number: number) })` | `self._message = notices.message(WorkspaceNotice.row(id))` in the state initializer |
+| State | `@ObservationStateIgnored @QueuedPresentation var message: Int?` | `@ObservationStateIgnored @NoticeSlot var message: WorkspaceNotice?` |
+| Connect | `.inline(\.$message, action: \.message, intent: { state, number in .fileChecked(file: state.id, number: number) })` | `self._message = NoticeSlot(.inline(WorkspaceNotice.row(id)))` in the state initializer |
 | Request | `state.$message.append(state.checks)` | `notices.post(.fileChecked(file: state.id, number: state.checks))` |
-| Render | `.queuedInline(item: $store.scope(\.$message, action: \.message))` | `.queuedInline(slot: WorkspaceNotice.row(file), value: store.message)` |
-| Dismiss | `item.dismiss()` | `item.dismiss()` |
+| Render | `.queuedInline(item: $store.scope(\.$message, action: \.message))` | `if let item = store.presented(\.$message)` in the row, with `.noticeSlot(store, \.$message)` on stable controls |
+| Done | `item.dismiss()` | `item.send(.doneTapped)` |
 
-Both versions send the same file and number to the scheduler. The feature-owned property also retains waiting entries and receives lifecycle actions. The reader exposes only the currently granted notice. A pending request never becomes visible through either optional value.
+Both versions send the same file and number to the scheduler. The feature-owned property also retains waiting entries and receives lifecycle actions. The reader exposes only the granted notice. The renderer reports appearance and gestures for the current turn. The queue checks those events and decides when to advance. A pending request never becomes visible through either optional value.
 
 ## Compare a toast or overlay followed by a sheet
 
@@ -92,18 +92,20 @@ Under **Queue examples**, tap **Toast then sheet** or **Overlay then sheet**. Bo
 | Request the toast | `state.$toast.append(.beforeSheet)` | `notices.post(.exampleToast(.beforeSheet))` |
 | Or request the overlay | `state.$historyTitle.request(WorkspaceNotice.activityHistory.title)` | `notices.post(.activityHistory)` |
 | Request the sheet | The next reducer action calls `state.$sheet.append(.init(after: first))`. | `notices.post(.exampleSheet(after: first))` |
-| Render and close | [The library](App/FeatureOwnedDemo/OwnedDemoTab.swift) scopes a child store. Done sends its `.done` action and the child invokes TCA’s dismiss dependency. | [The screen](App/NoticeDemo/NoticeSlots.swift) supplies the granted request and a dismiss closure to the same sheet view. |
+| Render and close | [The library](App/FeatureOwnedDemo/OwnedDemoTab.swift) scopes a child store. Done sends its `.done` action and the child invokes TCA’s dismiss dependency. | [The workspace](App/NoticeDemo/NoticeSlots.swift) binds the granted item to a native sheet. Done and swipe report interactions. `onDismiss` completes the exit. |
 
-The two three-toast examples differ in placement. Each sends three requests. With `.top`, `.center` and `.bottom`, all three can appear together. With three requests for `.bottom`, each waits for the previous one to leave. The feature-owned modifier reads all occurrences from one property. The notice screen registers one toast modifier for all positions.
+The two three-toast examples differ in placement. Each sends three requests. With `.top`, `.center` and `.bottom`, all three can appear together. With three requests for `.bottom`, each waits for the previous one to leave. The feature-owned modifier reads all occurrences from one property. The notice workspace reads one slot per position. Each toast reports when its own exit animation finishes.
 
 [Shared example inputs](App/LibraryDemo/WorkspaceNotice.swift) · [Feature-owned reducer](App/FeatureOwnedDemo/OwnedWorkspaceFeature.swift) · [Notice center reducer](App/NoticeDemo/NoticeWorkspaceFeature.swift)
 
 ## Include the parent wiring in the comparison
 
-Both trees have four levels below the screen. Both need one host per workspace, and both clear their queues on leaving. The shared [workspace picker](App/LibraryDemo/LibraryWorkspaces.swift) sends the same enter and leave actions.
+Both trees have four levels below the screen. Each workspace owns its queue and clears it on leaving. The shared [workspace picker](App/LibraryDemo/LibraryWorkspaces.swift) sends the same enter and leave actions.
 
 **Feature-owned** uses `.presentationQueue(\.queue, action: \.queue, presentations: Self.presentations)`. Each parent declares its immediate participating children with `.scope` or `.forEach`. These declarations also compose the child reducers. The screen installs `.queuedPresentationHost` directly.
 
-**Notice center** uses `Scope(state: \.queue, action: \.queue) { Queue() }`. The screen supplies readers before initial child state is created, then injects the visit client into the workspace reducer. Intermediate parents use ordinary TCA composition. The screen’s `NoticeSlots` modifier installs the host and owns shared presentation callbacks.
+**Notice center** uses `Scope(state: \.queue, action: \.queue) { Queue() }`. The screen supplies readers before initial child state is created, then injects the visit client into the workspace reducer. Intermediate parents use ordinary TCA composition. A child that renders a slot declares `@NoticeSlot`, conforms its action to `NoticeSlotAction` and forwards `case let .notice(event): notices.report(event)`. Its view uses its own store. The workspace handles floating components in `NoticeSlots`. The library, downloads section and file rows render their inline values independently. This tab uses no SwiftUI environment key, preference or presentation host.
 
-For a new standard failure toast, the dependency version needs only another caller. For a custom destination with its own reducer, lifecycle or view, the feature-owned version puts that work alongside the requesting feature. The [matched tests](Tests/LibraryComparisonTests.swift) exercise both implementations with real SwiftUI hosts.
+**Where dismissal lives** matters when choosing an API. In Feature-owned, the child can dismiss an occurrence and react to its lifecycle. In Notice center, callers can request a presentation and await its outcome. The queue owns dismissal, timeouts, preemption and the interval before the next turn. Cancelling an awaiting effect detaches its listener. The accepted request remains eligible.
+
+For a new standard failure toast, the dependency version needs only another caller. For a custom destination with its own reducer, lifecycle or view, the feature-owned version puts that work alongside the requesting feature. The [matched tests](Tests/LibraryComparisonTests.swift) exercise both implementations in mounted SwiftUI views.
